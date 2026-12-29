@@ -1,0 +1,32 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('codepilot', {
+  chooseProject: () => ipcRenderer.invoke('project:choose'),
+  getProject: () => ipcRenderer.invoke('project:get'),
+  getTree: (relativePath = '') => ipcRenderer.invoke('project:tree', relativePath),
+  readFile: (relativePath) => ipcRenderer.invoke('project:read-file', relativePath),
+  saveFile: (relativePath, content) => ipcRenderer.invoke('project:save-file', relativePath, content),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
+  clearApiKey: () => ipcRenderer.invoke('settings:clear-key'),
+  fetchModels: (config) => ipcRenderer.invoke('provider:models', config),
+  testProvider: (config) => ipcRenderer.invoke('provider:test', config),
+  runAgent: (messages, options) => ipcRenderer.invoke('agent:run', messages, options),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  onUpdateEvent: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('update', listener);
+    return () => ipcRenderer.removeListener('update', listener);
+  },
+  respondApproval: (requestId, approved) => ipcRenderer.invoke('approval:respond', requestId, approved),
+  onAgentEvent: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('agent:event', listener);
+    return () => ipcRenderer.removeListener('agent:event', listener);
+  },
+  onApprovalRequest: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('approval:request', listener);
+    return () => ipcRenderer.removeListener('approval:request', listener);
+  },
+});

@@ -1,0 +1,23 @@
+module.exports = {
+  appId: 'dev.codepilot.desktop',
+  productName: 'CodePilot',
+  directories: { output: 'release' },
+  files: [
+    'dist/**/*',
+    'src/main/**/*',
+    'package.json',
+    'update-config.json',
+  ],
+  win: {
+    target: [{ target: 'nsis', arch: ['x64'] }],
+  },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowElevation: false,
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    artifactName: 'CodePilot-Setup-${version}.${ext}',
+  },
+};

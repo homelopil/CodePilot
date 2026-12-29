@@ -1,0 +1,249 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  Activity, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, CheckCircle2, ChevronDown,
+  ChevronRight, Circle, Code2, Command, File, FileCode2, FilePlus2, Folder, FolderOpen,
+  Gauge, GitBranch, Loader2, MessageSquare, MoreHorizontal, PanelLeftClose, Play,
+  Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, Terminal, X, Zap,
+} from 'lucide-react';
+import type { AgentEvent, AppSettings, ApprovalRequest, ChatMessage, TreeEntry, UpdateEvent } from './types';
+
+const initialSettings: AppSettings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', hasApiKey: false };
+
+function FileNode({ entry, depth, onOpen, expanded, children, onToggle }: {
+  entry: TreeEntry; depth: number; onOpen: (entry: TreeEntry) => void;
+  expanded: boolean; children?: React.ReactNode; onToggle: () => void;
+}) {
+  const isDir = entry.type === 'directory';
+  return <>
+    <button className={`tree-row ${isDir ? 'is-folder' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onClick={() => isDir ? onToggle() : onOpen(entry)}>
+      {isDir ? (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : <span className="tree-spacer" />}
+      {isDir ? (expanded ? <FolderOpen size={15} /> : <Folder size={15} />) : <FileCode2 size={14} />}
+      <span>{entry.name}</span>
+    </button>
+    {isDir && expanded ? children : null}
+  </>;
+}
+
+function TreeBranch({ entry, depth, onOpen, refreshKey }: { entry: TreeEntry; depth: number; onOpen: (entry: TreeEntry) => void; refreshKey: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const [children, setChildren] = useState<TreeEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => { if (expanded) load(); }, [expanded, refreshKey]);
+  async function load() {
+    setLoading(true);
+    try { setChildren(await window.codepilot.getTree(entry.path)); } catch { setChildren([]); }
+    setLoading(false);
+  }
+  return <FileNode entry={entry} depth={depth} onOpen={onOpen} expanded={expanded} onToggle={() => setExpanded(v => !v)}>
+    {loading ? <div className="tree-loading">Загрузка…</div> : children.map(child => <TreeBranch key={child.path} entry={child} depth={depth + 1} onOpen={onOpen} refreshKey={refreshKey} />)}
+  </FileNode>;
+}
+
+function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; onClose: () => void; onSaved: (settings: AppSettings) => void }) {
+  const [provider, setProvider] = useState(initial.provider || 'OpenRouter');
+  const [baseUrl, setBaseUrl] = useState(initial.baseUrl || 'https://openrouter.ai/api/v1');
+  const [model, setModel] = useState(initial.model || '');
+  const [apiKey, setApiKey] = useState('');
+  const [models, setModels] = useState<{ id: string; name: string }[]>([]);
+  const [busy, setBusy] = useState<'save' | 'models' | 'test' | ''>('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const presets: Record<string, string> = {
+    OpenRouter: 'https://openrouter.ai/api/v1',
+    OpenAI: 'https://api.openai.com/v1',
+    'Совместимый API': 'https://your-provider.example/v1',
+  };
+  const handleProvider = (value: string) => { setProvider(value); setBaseUrl(presets[value]); setModels([]); };
+  async function loadModels() {
+    setBusy('models'); setError(''); setNote('');
+    try { const list = await window.codepilot.fetchModels({ provider, baseUrl, apiKey }); setModels(list); setNote(`Получено моделей: ${list.length}`); }
+    catch (e: any) { setError(e.message || 'Не удалось получить список моделей.'); }
+    finally { setBusy(''); }
+  }
+  async function test() {
+    setBusy('test'); setError(''); setNote('');
+    try { setNote(await window.codepilot.testProvider({ provider, baseUrl, model, apiKey })); }
+    catch (e: any) { setError(e.message || 'Ошибка соединения.'); }
+    finally { setBusy(''); }
+  }
+  async function save() {
+    setBusy('save'); setError('');
+    try { const result = await window.codepilot.saveSettings({ provider, baseUrl, model, apiKey }); onSaved(result); onClose(); }
+    catch (e: any) { setError(e.message || 'Не удалось сохранить настройки.'); }
+    finally { setBusy(''); }
+  }
+  async function clearKey() {
+    await window.codepilot.clearApiKey();
+    setApiKey('');
+    onSaved({ ...initial, hasApiKey: false });
+    setNote('Сохранённый ключ удалён.');
+  }
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="modal settings-modal">
+      <div className="modal-head"><div><div className="eyebrow">НАСТРОЙКИ</div><h2>Подключение модели</h2></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>
+      <p className="modal-desc">CodePilot не включает собственную нейросеть. Подключи облачный API — ключ хранится локально в защищённом хранилище Windows.</p>
+      <label className="field-label">Провайдер</label>
+      <select value={provider} onChange={e => handleProvider(e.target.value)} className="text-input">
+        <option>OpenRouter</option><option>OpenAI</option><option>Совместимый API</option>
+      </select>
+      <label className="field-label">Адрес API</label>
+      <input className="text-input" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" />
+      <label className="field-label">API-ключ {initial.hasApiKey && <span className="field-hint">Ключ уже сохранён; пустое поле оставит его без изменений</span>}</label>
+      <input className="text-input" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={initial.hasApiKey ? 'Сохранённый ключ' : 'Вставь API-ключ'} autoComplete="off" />
+      <label className="field-label">Модель</label>
+      <div className="model-row"><input className="text-input" value={model} onChange={e => setModel(e.target.value)} placeholder="Например: deepseek/..." list="available-models" /><datalist id="available-models">{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist><button className="secondary-btn" onClick={loadModels} disabled={!!busy}>{busy === 'models' ? <Loader2 className="spin" size={15}/> : <RefreshCw size={15}/>} Модели</button></div>
+      <div className="settings-actions"><button className="secondary-btn" onClick={test} disabled={!!busy || (!initial.hasApiKey && !apiKey)}>{busy === 'test' ? <Loader2 className="spin" size={15}/> : <Zap size={15}/>} Проверить</button><button className="primary-btn" onClick={save} disabled={!!busy || !model.trim() || (!initial.hasApiKey && !apiKey.trim())}>{busy === 'save' ? <Loader2 className="spin" size={15}/> : <Check size={16}/>} Сохранить</button></div>
+      {initial.hasApiKey && <button className="danger-link" onClick={clearKey}>Удалить сохранённый ключ</button>}
+      {note && <div className="notice success-notice"><CheckCircle2 size={15}/>{note}</div>}{error && <div className="notice error-notice"><AlertTriangle size={15}/>{error}</div>}
+      <div className="privacy-note"><ShieldCheck size={16}/><span>Ключ не попадает в интерфейсный JavaScript и шифруется через Electron safeStorage. Не вставляй ключ в чат с агентом.</span></div>
+    </div>
+  </div>;
+}
+
+function ApprovalModal({ request, onDecision }: { request: ApprovalRequest; onDecision: (approved: boolean) => void }) {
+  const isWrite = request.kind === 'write';
+  return <div className="modal-backdrop approval-backdrop"><div className="modal approval-modal">
+    <div className="approval-icon">{isWrite ? <FilePlus2 size={20}/> : <Terminal size={20}/>}</div>
+    <div className="eyebrow">ТРЕБУЕТСЯ ПОДТВЕРЖДЕНИЕ</div>
+    <h2>{isWrite ? 'Записать изменения в файл?' : 'Запустить команду?'}</h2>
+    <p className="modal-desc">{request.reason || 'Агент запросил выполнение действия.'}</p>
+    {isWrite ? <><div className="approval-path"><FileCode2 size={15}/>{request.path}</div><pre className="preview-code">{request.preview}{(request.contentLength || 0) > 12000 ? '\n… предварительный просмотр обрезан' : ''}</pre><div className="field-hint">Размер содержимого: {request.contentLength} символов</div></> : <><div className="approval-path"><Terminal size={15}/>Команда в папке проекта</div><pre className="command-preview">{request.command}</pre></>}
+    <div className="approval-actions"><button className="secondary-btn" onClick={() => onDecision(false)}>Отклонить</button><button className="primary-btn" onClick={() => onDecision(true)}><Check size={15}/> Разрешить</button></div>
+    <div className="privacy-note"><ShieldCheck size={15}/><span>Каждое изменение и каждая команда требуют отдельного подтверждения.</span></div>
+  </div></div>;
+}
+
+export default function App() {
+  const [project, setProject] = useState<{ path: string; name: string } | null>(null);
+  const [tree, setTree] = useState<TreeEntry[]>([]);
+  const [treeRevision, setTreeRevision] = useState(0);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState('');
+  const [savedContent, setSavedContent] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [settings, setSettings] = useState<AppSettings>(initialSettings);
+  const [showSettings, setShowSettings] = useState(false);
+  const [approval, setApproval] = useState<ApprovalRequest | null>(null);
+  const [working, setWorking] = useState(false);
+  const [autonomous, setAutonomous] = useState(false);
+  const [fullAccess, setFullAccess] = useState(false);
+  const [status, setStatus] = useState('Готов к работе');
+  const [updateStatus, setUpdateStatus] = useState<UpdateEvent | null>(null);
+  const [activities, setActivities] = useState<{ id: number; text: string; detail?: string; kind: string }[]>([]);
+  const [activeTab, setActiveTab] = useState<'chat' | 'terminal'>('chat');
+  const [showExplorer, setShowExplorer] = useState(true);
+  const [errorBanner, setErrorBanner] = useState('');
+  const [projectQuery, setProjectQuery] = useState('');
+  const [manualEdit, setManualEdit] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const nextActivityId = useRef(0);
+  const isDirty = fileContent !== savedContent;
+
+  const addActivity = useCallback((kind: string, text: string, detail?: string) => {
+    setActivities(prev => [...prev.slice(-39), { id: ++nextActivityId.current, kind, text, detail }]);
+  }, []);
+
+  const refreshTree = useCallback(async () => {
+    if (!project) return;
+    try { setTree(await window.codepilot.getTree('')); setTreeRevision(v => v + 1); }
+    catch (e: any) { setErrorBanner(e.message || 'Не удалось прочитать папку.'); }
+  }, [project]);
+
+  useEffect(() => {
+    window.codepilot.getProject().then(setProject);
+    window.codepilot.getSettings().then(setSettings).catch(() => undefined);
+  }, []);
+  useEffect(() => { refreshTree(); }, [refreshTree]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, activities]);
+
+  useEffect(() => {
+    const offEvents = window.codepilot.onAgentEvent((event: AgentEvent) => {
+      if (event.type === 'assistant_delta') setMessages(prev => {
+        if (!prev.length || prev[prev.length - 1].role !== 'assistant') return [...prev, { role: 'assistant', content: event.content || '' }];
+        const copy = [...prev]; copy[copy.length - 1] = { ...copy[copy.length - 1], content: copy[copy.length - 1].content + (event.content || '') }; return copy;
+      });
+      if (event.type === 'status') { setStatus(event.message || event.status); if (event.status === 'done' || event.status === 'error') setWorking(false); }
+      if (event.type === 'tool') addActivity('tool', `Инструмент: ${event.name}`, JSON.stringify(event.args));
+      if (event.type === 'command_started') addActivity('command', 'Запущена команда', event.command);
+      if (event.type === 'command_finished') addActivity(event.exitCode === 0 ? 'success' : 'error', `Команда завершилась с кодом ${event.exitCode}`, `${event.stdout || ''}${event.stderr || ''}`.trim());
+      if (event.type === 'file_changed') { addActivity('success', 'Файл обновлён', event.path); refreshTree(); }
+      if (event.type === 'error') setErrorBanner(event.message || 'Ошибка агента');
+    });
+    const offApproval = window.codepilot.onApprovalRequest((request: ApprovalRequest) => setApproval(request));
+    const offUpdates = window.codepilot.onUpdateEvent((event: UpdateEvent) => setUpdateStatus(event));
+    return () => { offEvents(); offApproval(); offUpdates(); };
+  }, [addActivity, refreshTree]);
+
+  const openProject = async () => {
+    try { const chosen = await window.codepilot.chooseProject(); if (!chosen) return; setProject(chosen); setSelectedFile(null); setFileContent(''); setSavedContent(''); setMessages([]); setActivities([]); setErrorBanner(''); }
+    catch (e: any) { setErrorBanner(e.message || 'Не удалось открыть проект.'); }
+  };
+  const openFile = async (entry: TreeEntry) => {
+    try { const content = await window.codepilot.readFile(entry.path); setSelectedFile(entry.path); setFileContent(content); setSavedContent(content); setManualEdit(false); }
+    catch (e: any) { setErrorBanner(e.message || 'Не удалось открыть файл.'); }
+  };
+  const saveManualFile = async () => {
+    if (!selectedFile) return;
+    try { await window.codepilot.saveFile(selectedFile, fileContent); setSavedContent(fileContent); setManualEdit(false); addActivity('success', 'Файл сохранён', selectedFile); }
+    catch (e: any) { setErrorBanner(e.message || 'Ошибка сохранения файла.'); }
+  };
+  const sendMessage = async () => {
+    const text = input.trim();
+    if (!text || working) return;
+    if (!project) { setErrorBanner('Сначала открой папку проекта.'); return; }
+    if (!settings.hasApiKey || !settings.model) { setShowSettings(true); setErrorBanner('Сначала настрой подключение к модели.'); return; }
+    const next = [...messages, { role: 'user' as const, content: text }];
+    setMessages([...next, { role: 'assistant', content: '' }]);
+    setInput(''); setWorking(true); setStatus('Агент работает…'); setErrorBanner(''); setActivities([]);
+    await window.codepilot.runAgent(next, { autonomous, fullAccess });
+  };
+  const decideApproval = async (approved: boolean) => {
+    if (!approval) return;
+    await window.codepilot.respondApproval(approval.requestId, approved);
+    addActivity(approved ? 'success' : 'warning', approved ? 'Действие разрешено' : 'Действие отклонено', approval.kind === 'write' ? approval.path : approval.command);
+    setApproval(null);
+  };
+  const filteredTree = useMemo(() => tree.filter(item => item.name.toLowerCase().includes(projectQuery.toLowerCase())), [tree, projectQuery]);
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <div className="brand"><div className="brand-mark"><Code2 size={18}/></div><span>Code<span className="brand-accent">Pilot</span></span><span className="version-tag">PREVIEW</span></div>
+      <div className="topbar-center"><div className="project-crumb"><Folder size={14}/><span>{project?.name || 'Проект не открыт'}</span><ChevronDown size={13}/></div></div>
+      <div className="topbar-actions">{updateStatus && updateStatus.state !== 'current' && <button className={`update-pill update-${updateStatus.state}`} title={updateStatus.message} onClick={() => window.codepilot.checkUpdates()}><RefreshCw size={12} className={updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'spin' : ''}/><span>{updateStatus.state === 'downloading' ? `Обновление ${updateStatus.percent || 0}%` : updateStatus.state === 'downloaded' ? 'Обновление готово' : updateStatus.state === 'error' ? 'Ошибка обновления' : updateStatus.state === 'unconfigured' ? 'Обновления не настроены' : 'Проверка обновлений'}</span></button>}<div className={`connection-pill ${settings.hasApiKey && settings.model ? 'connected' : ''}`}><span className="connection-dot"/>{settings.hasApiKey && settings.model ? settings.model : 'Модель не подключена'}</div><button className="icon-btn" title="Проверить обновления" onClick={() => window.codepilot.checkUpdates()}><RefreshCw size={15}/></button><button className="icon-btn" title="Настройки" onClick={() => setShowSettings(true)}><Settings size={17}/></button><button className="avatar-btn">CP</button></div>
+    </header>
+    <div className="workspace">
+      {showExplorer && <aside className="explorer">
+        <div className="pane-heading"><div className="pane-title">ПРОЕКТ</div><div className="pane-controls"><button className="tiny-icon" title="Открыть проект" onClick={openProject}><FolderOpen size={15}/></button><button className="tiny-icon" title="Обновить" onClick={refreshTree}><RefreshCw size={14}/></button></div></div>
+        <button className="open-project-card" onClick={openProject}><FolderOpen size={16}/><span>{project ? 'Сменить проект' : 'Открыть папку проекта'}</span><ChevronRight size={14}/></button>
+        {project && <><div className="explorer-search"><Search size={14}/><input placeholder="Найти файл…" value={projectQuery} onChange={e => setProjectQuery(e.target.value)}/></div><div className="tree-root-label"><ChevronDown size={13}/>{project.name.toUpperCase()}</div><div className="file-tree">{filteredTree.map(entry => <TreeBranch key={entry.path} entry={entry} depth={0} onOpen={openFile} refreshKey={treeRevision}/>)}</div></>}
+        <div className="explorer-bottom"><div className="side-status"><span className="tiny-status-dot"/>Рабочая область изолирована</div><button className="side-link" onClick={() => setShowSettings(true)}><Settings size={14}/>Провайдеры и модели</button></div>
+      </aside>}
+      <main className="editor-pane">
+        <div className="editor-tabs"><button className="tiny-icon" onClick={() => setShowExplorer(v => !v)} title="Показать/скрыть проводник"><PanelLeftClose size={15}/></button>{selectedFile ? <div className="file-tab"><FileCode2 size={14}/>{selectedFile}{isDirty && <span className="dirty-dot"/>}<button className="tab-close" onClick={() => { setSelectedFile(null); setFileContent(''); setSavedContent(''); }}><X size={13}/></button></div> : <div className="empty-tab">Рабочая область</div>}<div className="editor-spacer"/>{selectedFile && <><button className="tiny-icon" onClick={() => setManualEdit(v => !v)} title="Редактировать"><Code2 size={14}/></button><button className="save-file-btn" disabled={!isDirty} onClick={saveManualFile}>Сохранить</button></>}</div>
+        {selectedFile ? <div className="code-editor"><div className="code-editor-top"><span>{selectedFile}</span><span>{fileContent.split('\n').length} строк</span></div><textarea spellCheck={false} value={fileContent} readOnly={!manualEdit} onChange={e => setFileContent(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveManualFile(); } }}/><div className="editor-footer"><span>{manualEdit ? 'Режим редактирования' : 'Только просмотр · нажми значок кода для ручного редактирования'}</span><span>UTF-8</span></div></div> : <div className="welcome-pane">
+          <div className="welcome-symbol"><Code2 size={28}/></div><div className="eyebrow">AI DEVELOPMENT WORKSPACE</div><h1>Создавай быстрее<br/><span>вместе с CodePilot.</span></h1><p>Открой папку проекта, подключи модель и поручай агенту многошаговые задачи по разработке.</p>
+          <div className="welcome-cards"><button onClick={openProject}><FolderOpen size={18}/><span><b>Открыть проект</b><small>Выбрать папку на компьютере</small></span><ChevronRight size={15}/></button><button onClick={() => setShowSettings(true)}><Zap size={18}/><span><b>Подключить модель</b><small>Настроить облачный API</small></span><ChevronRight size={15}/></button></div>
+          <div className="feature-row"><span><ShieldCheck size={14}/> Подтверждение действий</span><span><GitBranch size={14}/> Работа с проектом</span><span><Activity size={14}/> Проверка команд</span></div>
+        </div>}
+      </main>
+      <section className="agent-pane">
+        <div className="agent-header"><div className="agent-title-wrap"><div className="agent-icon"><Sparkles size={16}/></div><div><div className="agent-title">CodePilot Agent</div><div className="agent-subtitle">{project ? project.name : 'Ожидает проект'}</div></div></div><div className="agent-head-actions"><button className="tiny-icon" title="Новая сессия" onClick={() => { setMessages([]); setActivities([]); setErrorBanner(''); }}><Plus size={16}/></button><button className="tiny-icon" title="Настройки модели" onClick={() => setShowSettings(true)}><MoreHorizontal size={17}/></button></div></div>
+        <div className="agent-mode-row"><div className="mode-chip active"><Bot size={13}/> Agent</div><button className={`mode-chip autonomous-toggle ${autonomous ? 'active' : ''}`} onClick={() => setAutonomous(v => !v)} title="Автономно выполняет многошаговые задачи; опасные команды по-прежнему требуют подтверждения"><Zap size={13}/>{autonomous ? 'Автономно: ВКЛ' : 'Автономный режим'}</button><button className={`mode-chip full-access-toggle ${fullAccess ? 'active' : ''}`} onClick={() => { if (fullAccess) { setFullAccess(false); return; } if (window.confirm('Разрешить CodePilot запускать команды Windows за пределами папки проекта? Агент сможет запускать программы и изменять системные файлы. Опасные операции всё равно потребуют отдельного подтверждения. Разрешение действует до закрытия приложения или отключения кнопки.')) setFullAccess(true); }} title="Разрешить системные команды Windows на время этой сессии"><ShieldCheck size={13}/>{fullAccess ? 'Полный доступ: ВКЛ' : 'Полный доступ'}</button><div className="model-short" title={settings.model}>{settings.model ? settings.model.split('/').pop() : 'Нет модели'}</div></div>
+        <div className="chat-scroll">
+          {messages.length === 0 ? <div className="chat-empty"><div className="chat-empty-icon"><Bot size={24}/></div><h3>Что будем создавать?</h3><p>Опиши задачу. Агент исследует проект, предложит изменения и покажет команды перед запуском.</p><div className="prompt-suggestions"><button onClick={() => setInput('Изучи структуру проекта и расскажи, как он устроен.')}>Изучи структуру проекта <ArrowUpRightIcon/></button><button onClick={() => setInput('Найди потенциальные ошибки и предложи план исправления.')}>Найди ошибки в коде <ArrowUpRightIcon/></button><button onClick={() => setInput('Объясни, как запустить и протестировать этот проект.')}>Как запустить проект? <ArrowUpRightIcon/></button></div></div> : <div className="messages-list">{messages.map((message, index) => <div className={`message ${message.role}`} key={index}><div className="message-avatar">{message.role === 'assistant' ? <Sparkles size={14}/> : 'Я'}</div><div className="message-body"><div className="message-author">{message.role === 'assistant' ? 'CodePilot' : 'Вы'}</div>{message.content ? <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : message.role === 'assistant' && working ? <div className="thinking"><span/><span/><span/> <em>Агент думает…</em></div> : null}</div></div>)}
+            {activities.length > 0 && <div className="activity-feed"><div className="activity-feed-head"><Activity size={13}/> ХОД РАБОТЫ</div>{activities.slice(-8).map(item => <div className={`activity-item ${item.kind}`} key={item.id}><span className="activity-symbol">{item.kind === 'success' ? <CheckCircle2 size={13}/> : item.kind === 'command' ? <Terminal size={13}/> : item.kind === 'error' ? <AlertTriangle size={13}/> : <Circle size={8}/>}</span><div><div>{item.text}</div>{item.detail && <pre>{item.detail.slice(0, 900)}</pre>}</div></div>)}</div>}
+            <div ref={bottomRef}/></div>}
+        </div>
+        {errorBanner && <div className="inline-error"><AlertTriangle size={14}/><span>{errorBanner}</span><button onClick={() => setErrorBanner('')}><X size={13}/></button></div>}
+        <div className="composer-wrap"><div className="composer"><textarea value={input} onChange={e => setInput(e.target.value)} placeholder={project ? 'Опиши задачу для агента…' : 'Сначала открой папку проекта'} disabled={!project || working} rows={3} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}/><div className="composer-bottom"><div className="composer-hints"><span><Command size={11}/> Enter</span><span>·</span><span>Shift + Enter — новая строка</span></div><button className="send-btn" onClick={sendMessage} disabled={!input.trim() || !project || working} title="Отправить задачу">{working ? <Loader2 className="spin" size={16}/> : <ArrowUp size={17}/>}</button></div></div><div className="composer-foot"><span><span className="secure-mini-dot"/> {fullAccess ? 'Доступ к Windows разрешён; опасные операции — с подтверждением' : autonomous ? 'Файлы — автоматически; опасные команды — с подтверждением' : 'Изменения и команды требуют разрешения'}</span><span>{status}</span></div></div>
+      </section>
+    </div>
+    {showSettings && <SettingsModal initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings}/>}
+    {approval && <ApprovalModal request={approval} onDecision={decideApproval}/>}
+  </div>;
+}
+
+function ArrowUpRightIcon() { return <ChevronRight size={13}/>; }

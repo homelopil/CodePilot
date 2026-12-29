@@ -1,0 +1,6 @@
+{
+  "provider": "onedrive-local",
+  "folderName": "CodePilotUpdate",
+  "manifest": "manifest.json",
+  "checkIntervalHours": 6
+}
