@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -37,6 +37,13 @@ jobs:
             Copy-Item -LiteralPath $_.FullName -Destination $env:GITHUB_WORKSPACE -Recurse -Force
           }
 
+      - name: Read app version
+        id: version
+        shell: pwsh
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          "value=$($package.version)" >> $env:GITHUB_OUTPUT
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -48,9 +55,20 @@ jobs:
       - name: Build installer
         run: npm run dist:win
 
-      - name: Upload EXE
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: CodePilot-Windows-Installer
           path: release/*.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: CodePilot v${{ steps.version.outputs.value }}
+          generate_release_notes: true
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: release/*.exe
