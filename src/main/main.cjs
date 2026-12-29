@@ -318,7 +318,7 @@ async function runAgent(userMessages, options = {}, attachments = []) {
         if (attachment.kind === 'image' && typeof attachment.dataUrl === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/i.test(attachment.dataUrl)) {
           parts.push({ type: 'image_url', image_url: { url: attachment.dataUrl, detail: 'auto' } });
         } else if (attachment.kind === 'text' && typeof attachment.textContent === 'string') {
-          parts[0].text += '\\n\\n--- Прикреплённый файл: ' + String(attachment.name || 'file').slice(0, 180) + ' ---\\n' + attachment.textContent.slice(0, 180000);
+          parts[0].text += '\n\n--- Прикреплённый файл: ' + String(attachment.name || 'file').slice(0, 180) + ' ---\n' + attachment.textContent.slice(0, 180000);
         }
       }
       preparedMessages[lastUserIndex].content = parts;
