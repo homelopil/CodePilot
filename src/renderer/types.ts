@@ -16,6 +16,7 @@ declare global {
       testProvider: (config: { provider: string; baseUrl: string; model: string; apiKey: string }) => Promise<string>;
       runAgent: (messages: ChatMessage[], options?: { autonomous?: boolean; fullAccess?: boolean }) => Promise<{ ok: boolean; error?: string }>;
       checkUpdates: () => Promise<{ ok: boolean; message?: string }>;
+      installUpdate: () => Promise<{ ok: boolean; message?: string }>;
       onUpdateEvent: (callback: (event: UpdateEvent) => void) => () => void;
       respondApproval: (requestId: string, approved: boolean) => Promise<boolean>;
       onAgentEvent: (callback: (event: AgentEvent) => void) => () => void;
