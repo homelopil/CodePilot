@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('codepilot', {
   testProvider: (config) => ipcRenderer.invoke('provider:test', config),
   pickAttachments: () => ipcRenderer.invoke('attachments:pick'),
   runAgent: (messages, options, attachments) => ipcRenderer.invoke('agent:run', messages, options, attachments),
+  getAppVersion: () => ipcRenderer.invoke('app:version'),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
   onUpdateEvent: (callback) => {

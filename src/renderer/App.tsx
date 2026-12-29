@@ -145,6 +145,7 @@ export default function App() {
   const [fullAccess, setFullAccess] = useState(false);
   const [status, setStatus] = useState('Готов к работе');
   const [updateStatus, setUpdateStatus] = useState<UpdateEvent | null>(null);
+  const [appVersion, setAppVersion] = useState('…');
   const [activities, setActivities] = useState<{ id: number; text: string; detail?: string; kind: string }[]>([]);
   const [activeTab, setActiveTab] = useState<'chat' | 'terminal'>('chat');
   const [showExplorer, setShowExplorer] = useState(true);
@@ -165,6 +166,7 @@ export default function App() {
   }, [project]);
 
   useEffect(() => {
+    window.codepilot.getAppVersion().then(setAppVersion).catch(() => setAppVersion('неизвестно'));
     window.codepilot.getProject().then(setProject);
     window.codepilot.getSettings().then(setSettings).catch(() => undefined);
     window.codepilot.getAgentSettings().then(value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }).catch(() => undefined);
@@ -236,9 +238,9 @@ export default function App() {
 
   return <div className="app-shell">
     <header className="topbar">
-      <div className="brand"><div className="brand-mark"><Code2 size={18}/></div><span>Code<span className="brand-accent">Pilot</span></span><span className="version-tag">v0.2.9</span></div>
+      <div className="brand"><div className="brand-mark"><Code2 size={18}/></div><span>Code<span className="brand-accent">Pilot</span></span><span className="version-tag" title="Установленная версия приложения">v{appVersion}</span></div>
       <div className="topbar-center"><div className="project-crumb"><Folder size={14}/><span>{project?.name || 'Рабочая область'}</span><ChevronDown size={13}/></div></div>
-      <div className="topbar-actions">{updateStatus && updateStatus.state !== 'current' && <button className={`update-pill update-${updateStatus.state}`} title={updateStatus.message} onClick={() => updateStatus.state === 'downloaded' ? window.codepilot.installUpdate() : window.codepilot.checkUpdates()} disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}><RefreshCw size={12} className={updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'spin' : ''}/><span>{updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''}` : updateStatus.state === 'downloading' ? `Загрузка ${updateStatus.percent || 0}%` : updateStatus.state === 'downloaded' ? `Установить v${updateStatus.version || ''}` : updateStatus.state === 'error' ? 'Ошибка обновления' : updateStatus.state === 'unconfigured' ? 'Обновления не настроены' : 'Проверка обновлений'}</span></button>}<div className={`connection-pill ${settings.hasApiKey && settings.model ? 'connected' : ''}`}><span className="connection-dot"/>{settings.hasApiKey && settings.model ? settings.model : 'Модель не подключена'}</div><button className="icon-btn" title="Проверить обновления" onClick={() => window.codepilot.checkUpdates()}><RefreshCw size={15}/></button><button className="icon-btn" title="Настройки" onClick={() => setShowSettings(true)}><Settings size={17}/></button><button className="avatar-btn">CP</button></div>
+      <div className="topbar-actions">{updateStatus && <button className={`update-pill update-${updateStatus.state}`} title={updateStatus.message} onClick={() => updateStatus.state === 'downloaded' ? window.codepilot.installUpdate() : window.codepilot.checkUpdates()} disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'current'}><RefreshCw size={12} className={updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'spin' : ''}/><span>{updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''}` : updateStatus.state === 'downloading' ? `Загрузка ${updateStatus.percent || 0}%` : updateStatus.state === 'downloaded' ? `Установить v${updateStatus.version || ''}` : updateStatus.state === 'error' ? 'Ошибка обновления' : updateStatus.state === 'current' ? `Актуальная v${appVersion}` : updateStatus.state === 'unconfigured' ? 'Обновления не настроены' : 'Проверка обновлений'}</span></button>}<div className={`connection-pill ${settings.hasApiKey && settings.model ? 'connected' : ''}`}><span className="connection-dot"/>{settings.hasApiKey && settings.model ? settings.model : 'Модель не подключена'}</div><button className="icon-btn" title="Проверить обновления" onClick={() => window.codepilot.checkUpdates()}><RefreshCw size={15}/></button><button className="icon-btn" title="Настройки" onClick={() => setShowSettings(true)}><Settings size={17}/></button><button className="avatar-btn">CP</button></div>
     </header>
     <div className="workspace">
       {showExplorer && <aside className="explorer">
