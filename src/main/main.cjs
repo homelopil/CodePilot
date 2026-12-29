@@ -275,15 +275,66 @@ async function executeTool(name, args, autonomous = false, fullAccess = false) {
 }
 
 function getChatEndpoint(config = settings) {
-  const base = (config.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+  const base = String(config.baseUrl || 'https://openrouter.ai/api/v1').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('Укажи адрес API в настройках.');
   return base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+}
+
+function describeEndpoint(endpoint) {
+  try {
+    const url = new URL(endpoint);
+    return `${url.host}${url.pathname}`;
+  } catch {
+    return 'некорректный адрес API';
+  }
+}
+
+function extractProviderError(data, raw) {
+  const candidates = [
+    data?.error?.message,
+    data?.error?.status,
+    data?.message,
+    data?.detail,
+  ];
+  const value = candidates.find(item => typeof item === 'string' && item.trim());
+  if (value) return value.trim().slice(0, 1800);
+  if (data?.error && typeof data.error === 'object') {
+    try { return JSON.stringify(data.error).slice(0, 1800); } catch { /* use raw body */ }
+  }
+  return String(raw || 'Сервер не вернул описание ошибки.').trim().slice(0, 1800);
+}
+
+async function readApiResponse(response, endpoint, operation) {
+  const raw = await response.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { /* non-JSON provider response */ }
+  if (!response.ok) {
+    const detail = extractProviderError(data, raw);
+    const requestId = response.headers.get('x-request-id')
+      || response.headers.get('request-id')
+      || response.headers.get('x-goog-request-id');
+    const error = new Error(
+      `${operation}: HTTP ${response.status}${response.statusText ? ` (${response.statusText})` : ''}.\n` +
+      `Адрес: ${describeEndpoint(endpoint)}\n` +
+      `Ответ сервера: ${detail}` +
+      (requestId ? `\nID запроса: ${requestId}` : '')
+    );
+    error.status = response.status;
+    error.requestId = requestId || '';
+    throw error;
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error(`${operation}: сервер вернул не JSON. Адрес: ${describeEndpoint(endpoint)}. Ответ: ${String(raw).slice(0, 500)}`);
+  }
+  return data;
 }
 
 async function callModel(messages, useTools = true, config = settings) {
   const apiKey = config.apiKey || getApiKey();
   if (!apiKey) throw new Error('Добавь API-ключ в настройках.');
   if (!config.model) throw new Error('Выбери модель в настройках.');
-  const response = await fetch(getChatEndpoint(config), {
+  const endpoint = getChatEndpoint(config);
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -291,18 +342,14 @@ async function callModel(messages, useTools = true, config = settings) {
       ...(config.provider === 'OpenRouter' ? { 'HTTP-Referer': 'https://codepilot.local', 'X-Title': 'CodePilot' } : {}),
     },
     body: JSON.stringify({ model: config.model, messages, ...(useTools ? { tools, tool_choice: 'auto' } : {}) }),
+    signal: AbortSignal.timeout(60000),
   });
-  const raw = await response.text();
-  let data;
-  try { data = JSON.parse(raw); } catch { data = { error: { message: raw.slice(0, 1200) } }; }
-  if (!response.ok) {
-    const detail = data?.error?.message || `HTTP ${response.status}`;
-    const error = new Error(detail);
-    error.status = response.status;
-    throw error;
-  }
+  const data = await readApiResponse(response, endpoint, useTools ? 'Запрос модели с инструментами' : 'Проверка подключения');
   const message = data?.choices?.[0]?.message;
-  if (!message) throw new Error('Провайдер вернул пустой ответ или несовместимый формат API.');
+  if (!message) {
+    const detail = data?.error?.message || 'В ответе отсутствует choices[0].message.';
+    throw new Error(`Несовместимый формат Chat Completions API (${describeEndpoint(endpoint)}): ${String(detail).slice(0, 1000)}`);
+  }
   return message;
 }
 
