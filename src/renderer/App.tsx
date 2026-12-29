@@ -4,10 +4,10 @@ import remarkGfm from 'remark-gfm';
 import {
   Activity, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, CheckCircle2, ChevronDown,
   ChevronRight, Circle, Code2, Command, File, FileCode2, FilePlus2, Folder, FolderOpen,
-  Gauge, GitBranch, Loader2, MessageSquare, MoreHorizontal, PanelLeftClose, Play,
+  Gauge, GitBranch, Loader2, MessageSquare, MoreHorizontal, PanelLeftClose, Paperclip, Play,
   Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, Terminal, X, Zap,
 } from 'lucide-react';
-import type { AgentEvent, AppSettings, ApprovalRequest, ChatMessage, TreeEntry, UpdateEvent } from './types';
+import type { AgentEvent, AppSettings, ApprovalRequest, ChatAttachment, ChatMessage, TreeEntry, UpdateEvent } from './types';
 
 const initialSettings: AppSettings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', hasApiKey: false };
 
@@ -125,6 +125,7 @@ export default function App() {
   const [savedContent, setSavedContent] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [showSettings, setShowSettings] = useState(false);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
@@ -194,14 +195,24 @@ export default function App() {
     try { await window.codepilot.saveFile(selectedFile, fileContent); setSavedContent(fileContent); setManualEdit(false); addActivity('success', 'Файл сохранён', selectedFile); }
     catch (e: any) { setErrorBanner(e.message || 'Ошибка сохранения файла.'); }
   };
+  const addAttachments = async () => {
+    try {
+      const picked = await window.codepilot.pickAttachments();
+      if (!picked.length) return;
+      setAttachments(current => [...current, ...picked].slice(0, 8));
+      setErrorBanner('');
+    } catch (e: any) { setErrorBanner(e.message || 'Не удалось прикрепить файлы.'); }
+  };
   const sendMessage = async () => {
     const text = input.trim();
-    if (!text || working) return;
+    if ((!text && !attachments.length) || working) return;
     if (!settings.hasApiKey || !settings.model) { setShowSettings(true); setErrorBanner('Сначала настрой подключение к модели.'); return; }
-    const next = [...messages, { role: 'user' as const, content: text }];
+    const messageText = text || 'Проанализируй прикреплённые файлы.';
+    const selectedAttachments = attachments;
+    const next = [...messages, { role: 'user' as const, content: messageText, attachments: selectedAttachments }];
     setMessages([...next, { role: 'assistant', content: '' }]);
-    setInput(''); setWorking(true); setStatus('Агент работает…'); setErrorBanner(''); setActivities([]);
-    await window.codepilot.runAgent(next, { autonomous, fullAccess });
+    setInput(''); setAttachments([]); setWorking(true); setStatus('Агент работает…'); setErrorBanner(''); setActivities([]);
+    await window.codepilot.runAgent(next, { autonomous, fullAccess }, selectedAttachments);
   };
   const decideApproval = async (approved: boolean) => {
     if (!approval) return;
@@ -236,12 +247,12 @@ export default function App() {
         <div className="agent-header"><div className="agent-title-wrap"><div className="agent-icon"><Sparkles size={16}/></div><div><div className="agent-title">CodePilot Agent</div><div className="agent-subtitle">{project?.name || 'Личная рабочая область'}</div></div></div><div className="agent-head-actions"><button className="tiny-icon" title="Новая сессия" onClick={() => { setMessages([]); setActivities([]); setErrorBanner(''); }}><Plus size={16}/></button><button className="tiny-icon" title="Настройки модели" onClick={() => setShowSettings(true)}><MoreHorizontal size={17}/></button></div></div>
         <div className="agent-mode-row"><div className="mode-chip active"><Bot size={13}/> Agent</div><button className={`mode-chip autonomous-toggle ${autonomous ? 'active' : ''}`} onClick={() => setAutonomous(v => !v)} title="Автономно выполняет многошаговые задачи; опасные команды по-прежнему требуют подтверждения"><Zap size={13}/>{autonomous ? 'Автономно: ВКЛ' : 'Автономный режим'}</button><button className={`mode-chip full-access-toggle ${fullAccess ? 'active' : ''}`} onClick={() => { if (fullAccess) { setFullAccess(false); return; } if (window.confirm('Разрешить CodePilot запускать команды Windows за пределами папки проекта? Агент сможет запускать программы и изменять системные файлы. Опасные операции всё равно потребуют отдельного подтверждения. Разрешение действует до закрытия приложения или отключения кнопки.')) setFullAccess(true); }} title="Разрешить системные команды Windows на время этой сессии"><ShieldCheck size={13}/>{fullAccess ? 'Полный доступ: ВКЛ' : 'Полный доступ'}</button><div className="model-short" title={settings.model}>{settings.model ? settings.model.split('/').pop() : 'Нет модели'}</div></div>
         <div className="chat-scroll">
-          {messages.length === 0 ? <div className="chat-empty"><div className="chat-empty-icon"><Bot size={24}/></div><h3>Что будем создавать?</h3><p>Можно задать обычный вопрос или поручить задачу. Для работы с файлами агент использует текущую рабочую область.</p><div className="prompt-suggestions"><button onClick={() => setInput('Изучи структуру проекта и расскажи, как он устроен.')}>Изучи структуру проекта <ArrowUpRightIcon/></button><button onClick={() => setInput('Найди потенциальные ошибки и предложи план исправления.')}>Найди ошибки в коде <ArrowUpRightIcon/></button><button onClick={() => setInput('Объясни, как запустить и протестировать этот проект.')}>Как запустить проект? <ArrowUpRightIcon/></button></div></div> : <div className="messages-list">{messages.map((message, index) => <div className={`message ${message.role}`} key={index}><div className="message-avatar">{message.role === 'assistant' ? <Sparkles size={14}/> : 'Я'}</div><div className="message-body"><div className="message-author">{message.role === 'assistant' ? 'CodePilot' : 'Вы'}</div>{message.content ? <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : message.role === 'assistant' && working ? <div className="thinking"><span/><span/><span/> <em>Агент думает…</em></div> : null}</div></div>)}
+          {messages.length === 0 ? <div className="chat-empty"><div className="chat-empty-icon"><Bot size={24}/></div><h3>Что будем создавать?</h3><p>Можно задать обычный вопрос или поручить задачу. Для работы с файлами агент использует текущую рабочую область.</p><div className="prompt-suggestions"><button onClick={() => setInput('Изучи структуру проекта и расскажи, как он устроен.')}>Изучи структуру проекта <ArrowUpRightIcon/></button><button onClick={() => setInput('Найди потенциальные ошибки и предложи план исправления.')}>Найди ошибки в коде <ArrowUpRightIcon/></button><button onClick={() => setInput('Объясни, как запустить и протестировать этот проект.')}>Как запустить проект? <ArrowUpRightIcon/></button></div></div> : <div className="messages-list">{messages.map((message, index) => <div className={`message ${message.role}`} key={index}><div className="message-avatar">{message.role === 'assistant' ? <Sparkles size={14}/> : 'Я'}</div><div className="message-body"><div className="message-author">{message.role === 'assistant' ? 'CodePilot' : 'Вы'}</div>{message.attachments?.length ? <div className="message-attachments">{message.attachments.map((file, fileIndex) => <div className="message-attachment" key={file.name + fileIndex}>{file.kind === 'image' && file.dataUrl ? <img src={file.dataUrl} alt={file.name}/> : <File size={14}/>}<span>{file.name}</span></div>)}</div> : null}{message.content ? <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : message.role === 'assistant' && working ? <div className="thinking"><span/><span/><span/> <em>Агент думает…</em></div> : null}</div></div>)}
             {activities.length > 0 && <div className="activity-feed"><div className="activity-feed-head"><Activity size={13}/> ХОД РАБОТЫ</div>{activities.slice(-8).map(item => <div className={`activity-item ${item.kind}`} key={item.id}><span className="activity-symbol">{item.kind === 'success' ? <CheckCircle2 size={13}/> : item.kind === 'command' ? <Terminal size={13}/> : item.kind === 'error' ? <AlertTriangle size={13}/> : <Circle size={8}/>}</span><div><div>{item.text}</div>{item.detail && <pre>{item.detail.slice(0, 900)}</pre>}</div></div>)}</div>}
             <div ref={bottomRef}/></div>}
         </div>
         {errorBanner && <div className="inline-error"><AlertTriangle size={14}/><span>{errorBanner}</span><button onClick={() => setErrorBanner('')}><X size={13}/></button></div>}
-        <div className="composer-wrap"><div className="composer"><textarea value={input} onChange={e => setInput(e.target.value)} placeholder={'Задай вопрос или опиши задачу…'} disabled={working} rows={3} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}/><div className="composer-bottom"><div className="composer-hints"><span><Command size={11}/> Enter</span><span>·</span><span>Shift + Enter — новая строка</span></div><button className="send-btn" onClick={sendMessage} disabled={!input.trim() || working} title="Отправить задачу">{working ? <Loader2 className="spin" size={16}/> : <ArrowUp size={17}/>}</button></div></div><div className="composer-foot"><span><span className="secure-mini-dot"/> {fullAccess ? 'Доступ к Windows разрешён; опасные операции — с подтверждением' : autonomous ? 'Файлы — автоматически; опасные команды — с подтверждением' : 'Изменения и команды требуют разрешения'}</span><span>{status}</span></div></div>
+        <div className="composer-wrap">{attachments.length > 0 && <div className="attachment-strip">{attachments.map((file, index) => <div className="attachment-chip" key={file.name + index}>{file.kind === 'image' && file.dataUrl ? <img src={file.dataUrl} alt=""/> : <File size={14}/>}<span title={file.name}>{file.name}</span><button onClick={() => setAttachments(current => current.filter((_, itemIndex) => itemIndex !== index))} disabled={working} title="Убрать файл"><X size={12}/></button></div>)}</div>}<div className="composer"><textarea value={input} onChange={e => setInput(e.target.value)} placeholder={'Задай вопрос или опиши задачу…'} disabled={working} rows={3} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}/><div className="composer-bottom"><div className="composer-hints"><button className="attach-btn" onClick={addAttachments} disabled={working} title="Прикрепить файлы"><Paperclip size={14}/> Прикрепить</button><span>·</span><span><Command size={11}/> Enter</span><span>·</span><span>Shift + Enter — новая строка</span></div><button className="send-btn" onClick={sendMessage} disabled={(!input.trim() && !attachments.length) || working} title="Отправить задачу">{working ? <Loader2 className="spin" size={16}/> : <ArrowUp size={17}/>}</button></div></div><div className="composer-foot"><span><span className="secure-mini-dot"/> {fullAccess ? 'Доступ к Windows разрешён; опасные операции — с подтверждением' : autonomous ? 'Файлы — автоматически; опасные команды — с подтверждением' : 'Изменения и команды требуют разрешения'}</span><span>{status}</span></div></div>
       </section>
     </div>
     {showSettings && <SettingsModal initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings}/>}
