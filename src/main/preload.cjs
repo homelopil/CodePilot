@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('codepilot', {
   testProvider: (config) => ipcRenderer.invoke('provider:test', config),
   runAgent: (messages, options) => ipcRenderer.invoke('agent:run', messages, options),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
   onUpdateEvent: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('update', listener);
