@@ -1,6 +1,6 @@
 {
   "name": "codepilot-desktop",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "private": true,
   "description": "Локальное настольное приложение AI coding agent",
   "main": "src/main/main.cjs",
