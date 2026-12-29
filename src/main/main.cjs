@@ -2,6 +2,9 @@ const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron')
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { spawn } = require('node:child_process');
+const { createWriteStream } = require('node:fs');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const updateConfig = require('../../update-config.json');
@@ -12,8 +15,7 @@ let settings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1'
 const approvalWaiters = new Map();
 const IGNORED = new Set(['node_modules', '.git', '.next', '.nuxt', 'dist', 'build', 'release', '.venv', 'venv', '__pycache__', '.cache']);
 const MAX_FILE_CHARS = 180000;
-const UPDATE_FOLDER_NAME = String(updateConfig.folderName || 'CodePilotUpdate');
-const UPDATE_MANIFEST_NAME = String(updateConfig.manifest || 'manifest.json');
+const UPDATE_REPOSITORY = String(updateConfig.repository || 'homelopil/CodePilot');
 const UPDATE_INTERVAL_MS = Math.max(1, Number(updateConfig.checkIntervalHours || 6)) * 60 * 60 * 1000;
 let updateCheckTimer = null;
 let updateCheckInFlight = false;
@@ -497,53 +499,54 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   child.unref();
 }
 
-async function checkLocalUpdate() {
+async function checkGithubUpdate() {
   if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updatePrepared) return;
   updateCheckInFlight = true;
+  let tempInstaller = null;
   try {
-    emit('update', { state: 'checking', message: 'Проверяем отдельную папку OneDrive…' });
-    const updateFolder = await resolveUpdateFolder();
-    if (!updateFolder) {
-      emit('update', { state: 'unconfigured', message: 'Папка OneDrive не найдена. Запусти create-update-folder.bat.' });
-      return;
+    emit('update', { state: 'checking', message: 'Проверяем обновления на GitHub…' });
+    const releaseUrl = 'https://api.github.com/repos/' + UPDATE_REPOSITORY + '/releases/latest';
+    const releaseResponse = await fetch(releaseUrl, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CodePilot-Updater' },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!releaseResponse.ok) {
+      if (releaseResponse.status === 404) throw new Error('Пока нет опубликованных релизов CodePilot.');
+      throw new Error('GitHub вернул HTTP ' + releaseResponse.status + ' при проверке обновлений.');
     }
 
-    const manifestPath = path.join(updateFolder, UPDATE_MANIFEST_NAME);
-    let manifest;
-    try {
-      manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        emit('update', { state: 'unconfigured', message: `В ${updateFolder} пока нет ${UPDATE_MANIFEST_NAME}.` });
-        return;
-      }
-      throw new Error(`Не удалось прочитать манифест обновлений: ${error.message}`);
-    }
-
-    const latestVersion = String(manifest.version || '').trim();
-    const installerName = String(manifest.installer || '').trim();
-    const sha256 = String(manifest.sha256 || '').trim().toLowerCase();
-    if (!/^\d+(?:\.\d+){1,3}$/.test(latestVersion)) throw new Error('В manifest.json указана некорректная версия.');
-    if (!installerName || path.basename(installerName) !== installerName || !installerName.toLowerCase().endsWith('.exe')) {
-      throw new Error('В manifest.json указано некорректное имя установщика.');
-    }
-    if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error('В manifest.json отсутствует корректная SHA-256 сумма.');
+    const release = await releaseResponse.json();
+    if (release.draft || release.prerelease) throw new Error('Последний релиз не предназначен для автоматической установки.');
+    const latestVersion = String(release.tag_name || '').replace(/^v/i, '').trim();
+    if (!/^\d+(?:\.\d+){1,3}$/.test(latestVersion)) throw new Error('В GitHub Release указана некорректная версия.');
 
     const currentVersion = app.getVersion();
     if (compareVersions(latestVersion, currentVersion) <= 0) {
-      emit('update', { state: 'current', version: currentVersion, message: `Установлена последняя версия CodePilot ${currentVersion}.` });
+      emit('update', { state: 'current', version: currentVersion, message: 'Установлена последняя версия CodePilot ' + currentVersion + '.' });
       return;
     }
 
-    emit('update', { state: 'available', version: latestVersion, message: `Найдена версия ${latestVersion}. Проверяем установщик…` });
-    const sourcePath = path.join(updateFolder, installerName);
-    const sourceStat = await fs.stat(sourcePath);
-    if (!sourceStat.isFile()) throw new Error('Файл обновления не найден или это не файл.');
+    const installerName = 'CodePilot-Setup-' + latestVersion + '.exe';
+    const asset = Array.isArray(release.assets) ? release.assets.find(item => item.name === installerName) : null;
+    if (!asset || !asset.browser_download_url) throw new Error('В релизе отсутствует ' + installerName + '.');
+    const expectedDigest = String(asset.digest || '').toLowerCase();
+    if (!/^sha256:[a-f0-9]{64}$/.test(expectedDigest)) {
+      throw new Error('GitHub не предоставил SHA-256 установщика. Обновление отменено для безопасности.');
+    }
+
+    emit('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
+    const downloadResponse = await fetch(asset.browser_download_url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10 * 60 * 1000),
+    });
+    if (!downloadResponse.ok || !downloadResponse.body) {
+      throw new Error('Не удалось скачать установщик (HTTP ' + downloadResponse.status + ').');
+    }
 
     const tempDir = path.join(app.getPath('temp'), 'CodePilotUpdates');
     await fs.mkdir(tempDir, { recursive: true });
-    const tempInstaller = path.join(tempDir, `CodePilot-Setup-${latestVersion}.exe`);
-    await fs.copyFile(sourcePath, tempInstaller);
+    tempInstaller = path.join(tempDir, installerName);
+    await pipeline(Readable.fromWeb(downloadResponse.body), createWriteStream(tempInstaller));
 
     const hash = crypto.createHash('sha256');
     const fileHandle = await fs.open(tempInstaller, 'r');
@@ -553,10 +556,9 @@ async function checkLocalUpdate() {
     } finally {
       await fileHandle.close();
     }
-    const actualHash = hash.digest('hex');
-    if (actualHash !== sha256) {
-      await fs.rm(tempInstaller, { force: true });
-      throw new Error('SHA-256 установщика не совпадает с manifest.json. Обновление отменено.');
+    const actualDigest = 'sha256:' + hash.digest('hex');
+    if (actualDigest !== expectedDigest) {
+      throw new Error('SHA-256 установщика не совпадает с GitHub. Обновление отменено.');
     }
 
     const installDirectory = path.dirname(app.getPath('exe'));
@@ -565,11 +567,13 @@ async function checkLocalUpdate() {
     emit('update', {
       state: 'downloaded',
       version: latestVersion,
-      message: `Обновление ${latestVersion} подготовлено. Оно установится автоматически после закрытия CodePilot, затем приложение откроется снова.`,
+      message: 'Обновление ' + latestVersion + ' загружено и проверено. Оно установится автоматически после закрытия CodePilot, затем приложение откроется снова.',
     });
+    tempInstaller = null;
   } catch (error) {
-    console.error('[local-updater]', error);
-    emit('update', { state: 'error', message: `Ошибка обновления: ${error.message || String(error)}` });
+    if (tempInstaller) await fs.rm(tempInstaller, { force: true }).catch(() => undefined);
+    console.error('[github-updater]', error);
+    emit('update', { state: 'error', message: 'Ошибка обновления: ' + (error.message || String(error)) });
   } finally {
     updateCheckInFlight = false;
   }
@@ -577,8 +581,8 @@ async function checkLocalUpdate() {
 
 function setupAutoUpdates() {
   if (!app.isPackaged || process.platform !== 'win32') return;
-  setTimeout(() => checkLocalUpdate(), 8000).unref?.();
-  updateCheckTimer = setInterval(() => checkLocalUpdate(), UPDATE_INTERVAL_MS);
+  setTimeout(() => checkGithubUpdate(), 8000).unref?.();
+  updateCheckTimer = setInterval(() => checkGithubUpdate(), UPDATE_INTERVAL_MS);
   updateCheckTimer.unref?.();
 }
 
@@ -648,7 +652,7 @@ ipcMain.handle('provider:test', async (_event, config = {}) => {
 ipcMain.handle('agent:run', async (_event, messages, options) => runAgent(messages, options || {}));
 ipcMain.handle('updates:check', async () => {
   if (!app.isPackaged || process.platform !== 'win32') return { ok: false, message: 'Проверка обновлений доступна в установленной Windows-версии CodePilot.' };
-  await checkLocalUpdate();
+  await checkGithubUpdate();
   return { ok: true };
 });
 ipcMain.handle('approval:respond', (_event, requestId, approved) => {
