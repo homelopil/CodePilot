@@ -42,11 +42,11 @@ function TreeBranch({ entry, depth, onOpen, refreshKey }: { entry: TreeEntry; de
   </FileNode>;
 }
 
-function SettingsModal({ initial, agentInitial, version, updateStatus, onClose, onSaved, onAgentSaved }: {
-  initial: AppSettings; agentInitial: AgentSettings; version: string; updateStatus: UpdateEvent | null;
+function SettingsModal({ initial, agentInitial, initialTab = 'model', version, updateStatus, onClose, onSaved, onAgentSaved }: {
+  initial: AppSettings; agentInitial: AgentSettings; initialTab?: 'model' | 'agent' | 'updates' | 'about'; version: string; updateStatus: UpdateEvent | null;
   onClose: () => void; onSaved: (settings: AppSettings) => void; onAgentSaved: (settings: AgentSettings) => void;
 }) {
-  const [tab, setTab] = useState<'model' | 'agent' | 'updates' | 'about'>('model');
+  const [tab, setTab] = useState<'model' | 'agent' | 'updates' | 'about'>(initialTab);
   const [provider, setProvider] = useState(initial.provider || 'OpenRouter');
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl || 'https://openrouter.ai/api/v1');
   const [model, setModel] = useState(initial.model || '');
@@ -157,14 +157,6 @@ function ApprovalModal({ request, onDecision }: { request: ApprovalRequest; onDe
   </div></div>;
 }
 
-function AgentSettingsModal({ initial, onClose, onSaved }: { initial: AgentSettings; onClose: () => void; onSaved: (settings: AgentSettings) => void }) {
-  const [value, setValue] = useState<AgentSettings>(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function save() { setBusy(true); setError(''); try { const saved = await window.codepilot.saveAgentSettings(value); onSaved(saved); onClose(); } catch (e: any) { setError(e.message || 'Не удалось сохранить настройки агента.'); } finally { setBusy(false); } }
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className="modal agent-settings-modal"><div className="modal-head"><div><div className="eyebrow">ПОВЕДЕНИЕ И ИНСТРУМЕНТЫ</div><h2>Настройки агента</h2></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div><p className="modal-desc">Эти параметры управляют тем, как CodePilot выполняет задачи. Настройки сохраняются отдельно от подключения модели.</p><label className="field-label">Стиль ответов</label><select className="text-input" value={value.responseStyle} onChange={e => setValue(v => ({ ...v, responseStyle: e.target.value as AgentSettings['responseStyle'] }))}><option value="concise">Краткий</option><option value="balanced">Сбалансированный</option><option value="detailed">Подробный</option></select><label className="field-label">Максимум шагов агента: {value.maxSteps}</label><input className="agent-range" type="range" min="5" max="50" step="1" value={value.maxSteps} onChange={e => setValue(v => ({ ...v, maxSteps: Number(e.target.value) }))}/><div className="field-hint">Ограничивает длину многошаговой работы, чтобы агент не зацикливался.</div><label className="agent-check"><input type="checkbox" checked={value.autonomousByDefault} onChange={e => setValue(v => ({ ...v, autonomousByDefault: e.target.checked }))}/> Включать автономный режим по умолчанию</label><label className="field-label">Дополнительные инструкции агенту</label><textarea className="text-input agent-instructions" value={value.customInstructions} onChange={e => setValue(v => ({ ...v, customInstructions: e.target.value }))} placeholder="Например: сначала изучай структуру проекта, делай небольшие изменения и запускай подходящие тесты…"/><div className="field-hint">Не добавляй сюда пароли, API-ключи и другие секреты.</div>{error && <div className="notice error-notice">{error}</div>}<div className="settings-actions"><button className="secondary-btn" onClick={onClose}>Отмена</button><button className="primary-btn" onClick={save} disabled={busy}>{busy ? <Loader2 className="spin" size={15}/> : <Check size={15}/>} Сохранить настройки агента</button></div></div></div>;
-}
-
 export default function App() {
   const [project, setProject] = useState<{ path: string; name: string; kind: 'project' | 'workspace' } | null>(null);
   const [tree, setTree] = useState<TreeEntry[]>([]);
@@ -177,7 +169,7 @@ export default function App() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [showSettings, setShowSettings] = useState(false);
-  const [showAgentSettings, setShowAgentSettings] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'model' | 'agent' | 'updates' | 'about'>('model');
   const [agentSettings, setAgentSettings] = useState<AgentSettings>(initialAgentSettings);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
   const [working, setWorking] = useState(false);
@@ -195,6 +187,8 @@ export default function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const nextActivityId = useRef(0);
   const isDirty = fileContent !== savedContent;
+
+  const openSettings = (tab: 'model' | 'agent' | 'updates' | 'about' = 'model') => { setSettingsInitialTab(tab); setShowSettings(true); };
 
   const addActivity = useCallback((kind: string, text: string, detail?: string) => {
     setActivities(prev => [...prev.slice(-39), { id: ++nextActivityId.current, kind, text, detail }]);
@@ -280,7 +274,7 @@ export default function App() {
     <header className="topbar">
       <div className="brand"><div className="brand-mark"><Code2 size={18}/></div><span>Code<span className="brand-accent">Pilot</span></span><span className="version-tag" title="Установленная версия приложения">v{appVersion}</span></div>
       <div className="topbar-center"><div className="project-crumb"><Folder size={14}/><span>{project?.name || 'Рабочая область'}</span><ChevronDown size={13}/></div></div>
-      <div className="topbar-actions">{updateStatus && <button className={`update-pill update-${updateStatus.state}`} title={updateStatus.message} onClick={() => updateStatus.state === 'downloaded' ? window.codepilot.installUpdate() : window.codepilot.checkUpdates()} disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'current'}><RefreshCw size={12} className={updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'spin' : ''}/><span>{updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''}` : updateStatus.state === 'downloading' ? `Загрузка ${updateStatus.percent || 0}%` : updateStatus.state === 'downloaded' ? `Установить v${updateStatus.version || ''}` : updateStatus.state === 'error' ? 'Ошибка обновления' : updateStatus.state === 'current' ? `Актуальная v${appVersion}` : updateStatus.state === 'unconfigured' ? 'Обновления не настроены' : 'Проверка обновлений'}</span></button>}<div className={`connection-pill ${settings.hasApiKey && settings.model ? 'connected' : ''}`}><span className="connection-dot"/>{settings.hasApiKey && settings.model ? settings.model : 'Модель не подключена'}</div><button className="icon-btn" title="Проверить обновления" onClick={() => window.codepilot.checkUpdates()}><RefreshCw size={15}/></button><button className="icon-btn" title="Настройки" onClick={() => setShowSettings(true)}><Settings size={17}/></button><button className="avatar-btn">CP</button></div>
+      <div className="topbar-actions">{updateStatus && <button className={`update-pill update-${updateStatus.state}`} title={updateStatus.message} onClick={() => openSettings('updates')} disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading' || updateStatus.state === 'current'}><RefreshCw size={12} className={updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? 'spin' : ''}/><span>{updateStatus.state === 'available' ? `Найдена версия ${updateStatus.version || ''}` : updateStatus.state === 'downloading' ? `Загрузка ${updateStatus.percent || 0}%` : updateStatus.state === 'downloaded' ? `Установить v${updateStatus.version || ''}` : updateStatus.state === 'error' ? 'Ошибка обновления' : updateStatus.state === 'current' ? `Актуальная v${appVersion}` : updateStatus.state === 'unconfigured' ? 'Обновления не настроены' : 'Проверка обновлений'}</span></button>}<div className={`connection-pill ${settings.hasApiKey && settings.model ? 'connected' : ''}`}><span className="connection-dot"/>{settings.hasApiKey && settings.model ? settings.model : 'Модель не подключена'}</div><button className="icon-btn" title="Настройки" onClick={() => setShowSettings(true)}><Settings size={17}/></button><button className="avatar-btn">CP</button></div>
     </header>
     <div className="workspace">
       {showExplorer && <aside className="explorer">
@@ -309,8 +303,7 @@ export default function App() {
         <div className="composer-wrap">{attachments.length > 0 && <div className="attachment-strip">{attachments.map((file, index) => <div className="attachment-chip" key={file.name + index}>{file.kind === 'image' && file.dataUrl ? <img src={file.dataUrl} alt=""/> : <File size={14}/>}<span title={file.name}>{file.name}</span><button onClick={() => setAttachments(current => current.filter((_, itemIndex) => itemIndex !== index))} disabled={working} title="Убрать файл"><X size={12}/></button></div>)}</div>}<div className="composer"><textarea value={input} onChange={e => setInput(e.target.value)} placeholder={'Задай вопрос или опиши задачу…'} disabled={working} rows={3} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}/><div className="composer-bottom"><div className="composer-hints"><button className="attach-btn" onClick={addAttachments} disabled={working} title="Прикрепить файлы"><Paperclip size={14}/> Прикрепить</button><span>·</span><span><Command size={11}/> Enter</span><span>·</span><span>Shift + Enter — новая строка</span></div><button className="send-btn" onClick={sendMessage} disabled={(!input.trim() && !attachments.length) || working} title="Отправить задачу">{working ? <Loader2 className="spin" size={16}/> : <ArrowUp size={17}/>}</button></div></div><div className="composer-foot"><span><span className="secure-mini-dot"/> {fullAccess ? 'Доступ к Windows разрешён; опасные операции — с подтверждением' : autonomous ? 'Файлы — автоматически; опасные команды — с подтверждением' : 'Изменения и команды требуют разрешения'}</span><span>{status}</span></div></div>
       </section>
     </div>
-    {showSettings && <SettingsModal initial={settings} agentInitial={agentSettings} version={appVersion} updateStatus={updateStatus} onClose={() => setShowSettings(false)} onSaved={setSettings} onAgentSaved={value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }}/>}
-    {showAgentSettings && <AgentSettingsModal initial={agentSettings} onClose={() => setShowAgentSettings(false)} onSaved={setAgentSettings}/>}
+    {showSettings && <SettingsModal initial={settings} agentInitial={agentSettings} initialTab={settingsInitialTab} version={appVersion} updateStatus={updateStatus} onClose={() => setShowSettings(false)} onSaved={setSettings} onAgentSaved={value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }}/>}
     {approval && <ApprovalModal request={approval} onDecision={decideApproval}/>}
   </div>;
 }
