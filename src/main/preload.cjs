@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('codepilot', {
   clearApiKey: () => ipcRenderer.invoke('settings:clear-key'),
   fetchModels: (config) => ipcRenderer.invoke('provider:models', config),
   testProvider: (config) => ipcRenderer.invoke('provider:test', config),
-  runAgent: (messages, options) => ipcRenderer.invoke('agent:run', messages, options),
+  pickAttachments: () => ipcRenderer.invoke('attachments:pick'),
+  runAgent: (messages, options, attachments) => ipcRenderer.invoke('agent:run', messages, options, attachments),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
   onUpdateEvent: (callback) => {
