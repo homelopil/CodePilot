@@ -576,6 +576,11 @@ ipcMain.handle('updates:check', async () => {
   await checkGithubUpdate();
   return { ok: true };
 });
+ipcMain.handle('updates:install', () => {
+  if (!updatePrepared) return { ok: false, message: 'Обновление ещё не загружено.' };
+  app.quit();
+  return { ok: true };
+});
 ipcMain.handle('approval:respond', (_event, requestId, approved) => {
   const resolve = approvalWaiters.get(requestId);
   if (resolve) { approvalWaiters.delete(requestId); resolve(Boolean(approved)); }
