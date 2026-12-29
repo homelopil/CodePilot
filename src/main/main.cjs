@@ -544,12 +544,13 @@ ipcMain.handle('provider:models', async (_event, config = {}) => {
   });
 });
 ipcMain.handle('provider:test', async (_event, config = {}) => {
-  const message = await callModel(
-    [{ role: 'user', content: 'Ответь одним словом: подключение работает.' }],
-    false,
-    config,
-  );
-  return message.content || 'Подключение работает.';
+  const apiKey = config.apiKey || getApiKey();
+  return providerClient.diagnoseConnection({
+    provider: config.provider || settings.provider,
+    baseUrl: config.baseUrl || settings.baseUrl,
+    apiKey,
+    model: config.model || settings.model,
+  });
 });
 ipcMain.handle('agent:run', async (_event, messages, options) => runAgent(messages, options || {}));
 ipcMain.handle('updates:check', async () => {
