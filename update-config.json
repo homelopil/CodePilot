@@ -1,6 +1,5 @@
 {
-  "provider": "onedrive-local",
-  "folderName": "CodePilotUpdate",
-  "manifest": "manifest.json",
+  "provider": "github-releases",
+  "repository": "homelopil/CodePilot",
   "checkIntervalHours": 6
 }
