@@ -412,18 +412,26 @@ try {
   if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
     throw "Installer not found: $InstallerPath"
   }
-  # NSIS /D must be the final argument; quotes preserve installation paths with spaces.
-  $argumentLine = '/S /D="' + $InstallDirectory + '"'
+  # NSIS requires /D= as the final argument and the directory value must not be quoted.
+  # The installer treats the remainder of the command line as the destination, including spaces.
+  $argumentLine = '/S /D=' + $InstallDirectory
   Write-Output "Starting installer: $InstallerPath"
+  Write-Output "Target directory: $InstallDirectory"
   $installer = Start-Process -FilePath $InstallerPath -ArgumentList $argumentLine -Wait -PassThru
   Write-Output "Installer exit code: $($installer.ExitCode)"
   if ($installer.ExitCode -ne 0) {
     throw "Installer failed with exit code $($installer.ExitCode)"
   }
-  if (Test-Path -LiteralPath $ExecutablePath -PathType Leaf) {
-    Start-Process -FilePath $ExecutablePath | Out-Null
-    Write-Output 'CodePilot restarted.'
+  $restartPath = $ExecutablePath
+  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) {
+    $restartPath = Join-Path $InstallDirectory 'CodePilot.exe'
   }
+  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) {
+    throw "Updated CodePilot executable was not found in $InstallDirectory"
+  }
+  Start-Sleep -Seconds 2
+  Start-Process -FilePath $restartPath | Out-Null
+  Write-Output "CodePilot restarted from: $restartPath"
   Start-Sleep -Seconds 2
   Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
 } catch {
