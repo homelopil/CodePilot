@@ -148,7 +148,6 @@ export default function App() {
   }, []);
 
   const refreshTree = useCallback(async () => {
-    if (!project) return;
     try { setTree(await window.codepilot.getTree('')); setTreeRevision(v => v + 1); }
     catch (e: any) { setErrorBanner(e.message || 'Не удалось прочитать папку.'); }
   }, [project]);
