@@ -396,33 +396,6 @@ async function runAgent(userMessages, options = {}) {
   }
 }
 
-async function resolveUpdateFolder() {
-  const explicit = String(process.env.CODEPILOT_UPDATE_DIR || '').trim();
-  if (explicit) return path.resolve(explicit);
-
-  const home = os.homedir();
-  const roots = [
-    process.env.OneDrive,
-    process.env.OneDriveConsumer,
-    process.env.OneDriveCommercial,
-    path.join(home, 'OneDrive'),
-  ].filter(Boolean);
-
-  for (const root of roots) {
-    try {
-      const stat = await fs.stat(root);
-      if (stat.isDirectory()) return path.join(root, UPDATE_FOLDER_NAME);
-    } catch { /* try another OneDrive root */ }
-  }
-
-  // OneDrive business folders are often named "OneDrive - Organization".
-  try {
-    const entries = await fs.readdir(home, { withFileTypes: true });
-    const candidate = entries.find(entry => entry.isDirectory() && /^OneDrive(?:\s+-|$)/i.test(entry.name));
-    if (candidate) return path.join(home, candidate.name, UPDATE_FOLDER_NAME);
-  } catch { /* no accessible home folder */ }
-  return null;
-}
 
 function compareVersions(left, right) {
   const a = String(left).split('.').map(part => Number.parseInt(part, 10) || 0);
