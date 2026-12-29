@@ -625,11 +625,21 @@ ipcMain.handle('settings:save', async (_event, input) => {
 ipcMain.handle('settings:clear-key', async () => { settings.encryptedApiKey = ''; await persistSettings(); return publicSettings(); });
 ipcMain.handle('provider:models', async (_event, config = {}) => {
   const apiKey = config.apiKey || getApiKey();
-  const base = (config.baseUrl || settings.baseUrl || '').replace(/\/+$/, '');
-  const response = await fetch(`${base}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.error?.message || `HTTP ${response.status}`);
-  return (data.data || []).map(model => ({ id: model.id, name: model.name || model.id })).sort((a, b) => a.id.localeCompare(b.id));
+  const base = String(config.baseUrl || settings.baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('Укажи адрес API в настройках.');
+  const endpoint = `${base}/models`;
+  const response = await fetch(endpoint, {
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await readApiResponse(response, endpoint, 'Получение списка моделей');
+  if (!Array.isArray(data.data)) {
+    throw new Error(`Список моделей вернулся в неожиданном формате (${describeEndpoint(endpoint)}). Ожидался массив data[].`);
+  }
+  return data.data
+    .filter(model => model && typeof model.id === 'string' && model.id.trim())
+    .map(model => ({ id: model.id, name: typeof model.name === 'string' && model.name ? model.name : model.id }))
+    .sort((a, b) => a.id.localeCompare(b.id));
 });
 ipcMain.handle('provider:test', async (_event, config = {}) => {
   const message = await callModel([{ role: 'user', content: 'Ответь одним словом: подключение работает.' }], false, config);
