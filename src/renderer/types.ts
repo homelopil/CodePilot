@@ -4,7 +4,8 @@ declare global {
   interface Window {
     codepilot: {
       chooseProject: () => Promise<{ path: string; name: string } | null>;
-      getProject: () => Promise<{ path: string; name: string } | null>;
+      getProject: () => Promise<{ path: string; name: string; kind: 'project' | 'workspace' } | null>;
+      closeProject: () => Promise<{ path: string; name: string; kind: 'workspace' }>;
       getTree: (relativePath?: string) => Promise<TreeEntry[]>;
       readFile: (relativePath: string) => Promise<string>;
       saveFile: (relativePath: string, content: string) => Promise<boolean>;

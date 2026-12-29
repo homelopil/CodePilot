@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('codepilot', {
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   getProject: () => ipcRenderer.invoke('project:get'),
+  closeProject: () => ipcRenderer.invoke('project:close'),
   getTree: (relativePath = '') => ipcRenderer.invoke('project:tree', relativePath),
   readFile: (relativePath) => ipcRenderer.invoke('project:read-file', relativePath),
   saveFile: (relativePath, content) => ipcRenderer.invoke('project:save-file', relativePath, content),
