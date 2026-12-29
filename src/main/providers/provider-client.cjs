@@ -183,4 +183,5 @@ async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl,
   return 'ЭТАП 1/2 — доступ к API: ' + (models ? 'успешно, получено моделей: ' + models.length : 'endpoint /models не поддерживается; проверка продолжена напрямую.') +
     '\nЭТАП 2/2 — запрос выбранной модели: успешно. Подключение работает.';
 }
-\nmodule.exports = { normalizeBaseUrl, buildEndpoint, extractErrorDetails, explainForbidden, listModels, createChatCompletion, diagnoseConnection };
+
+module.exports = { normalizeBaseUrl, buildEndpoint, extractErrorDetails, explainForbidden, listModels, createChatCompletion, diagnoseConnection };
