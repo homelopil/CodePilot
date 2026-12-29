@@ -18,6 +18,7 @@ declare global {
       testProvider: (config: { provider: string; baseUrl: string; model: string; apiKey: string }) => Promise<string>;
       pickAttachments: () => Promise<ChatAttachment[]>;
       runAgent: (messages: ChatMessage[], options?: { autonomous?: boolean; fullAccess?: boolean }, attachments?: ChatAttachment[]) => Promise<{ ok: boolean; error?: string }>;
+      getAppVersion: () => Promise<string>;
       checkUpdates: () => Promise<{ ok: boolean; message?: string }>;
       installUpdate: () => Promise<{ ok: boolean; message?: string }>;
       onUpdateEvent: (callback: (event: UpdateEvent) => void) => () => void;
