@@ -26,7 +26,8 @@ const UPDATE_REPOSITORY = String(updateConfig.repository || 'homelopil/CodePilot
 const UPDATE_INTERVAL_MS = Math.max(1, Number(updateConfig.checkIntervalHours || 6)) * 60 * 60 * 1000;
 let updateCheckTimer = null;
 let updateCheckInFlight = false;
-let updatePrepared = false;
+let preparedUpdate = null;
+let updateInstalling = false;
 let autonomousRun = false;
 
 function send(channel, payload) {
@@ -447,25 +448,34 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   const scriptPath = path.join(tempDir, `install-${version.replace(/[^0-9.]/g, '_')}.ps1`);
   await fs.writeFile(scriptPath, updaterPowerShellSource(), 'utf8');
 
-  const child = spawn('powershell.exe', [
-    '-NoProfile',
-    '-ExecutionPolicy', 'Bypass',
-    '-WindowStyle', 'Hidden',
-    '-File', scriptPath,
-    '-InstallerPath', installerPath,
-    '-InstallDirectory', installDirectory,
-    '-ParentProcessId', String(process.pid),
-    '-ExecutablePath', app.getPath('exe'),
-  ], { detached: true, stdio: 'ignore', windowsHide: true });
-  child.once('error', error => {
-    updatePrepared = false;
-    send('update', { state: 'error', message: `Не удалось запустить установщик обновления: ${error.message}` });
+  const powershellPath = path.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  await new Promise((resolve, reject) => {
+    const child = spawn(powershellPath, [
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-WindowStyle', 'Hidden',
+      '-File', scriptPath,
+      '-InstallerPath', installerPath,
+      '-InstallDirectory', installDirectory,
+      '-ParentProcessId', String(process.pid),
+      '-ExecutablePath', app.getPath('exe'),
+    ], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
   });
-  child.unref();
 }
 
 async function checkGithubUpdate() {
-  if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updatePrepared) return;
+  if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updateInstalling) return;
   updateCheckInFlight = true;
   let tempInstaller = null;
   try {
@@ -487,7 +497,13 @@ async function checkGithubUpdate() {
 
     const currentVersion = app.getVersion();
     if (compareVersions(latestVersion, currentVersion) <= 0) {
+      preparedUpdate = null;
       send('update', { state: 'current', version: currentVersion, message: 'Установлена последняя версия CodePilot ' + currentVersion + '.' });
+      return;
+    }
+
+    if (preparedUpdate && compareVersions(latestVersion, preparedUpdate.version) <= 0) {
+      send('update', { state: 'downloaded', version: preparedUpdate.version, percent: 100, message: 'Обновление ' + preparedUpdate.version + ' уже загружено и готово к установке.' });
       return;
     }
 
@@ -538,14 +554,15 @@ async function checkGithubUpdate() {
       throw new Error('SHA-256 установщика не совпадает с GitHub. Обновление отменено.');
     }
 
-    const installDirectory = path.dirname(app.getPath('exe'));
-    await prepareAndLaunchInstaller(tempInstaller, installDirectory, latestVersion);
-    updatePrepared = true;
+    if (preparedUpdate?.installerPath) {
+      await fs.rm(preparedUpdate.installerPath, { force: true }).catch(() => undefined);
+    }
+    preparedUpdate = { installerPath: tempInstaller, version: latestVersion };
     send('update', {
       state: 'downloaded',
       percent: 100,
       version: latestVersion,
-      message: 'Обновление ' + latestVersion + ' загружено и проверено. Оно установится автоматически после закрытия CodePilot, затем приложение откроется снова.',
+      message: 'Обновление ' + latestVersion + ' загружено и проверено. Нажми «Обновить», чтобы установить его. До установки CodePilot продолжит проверять новые версии.',
     });
     tempInstaller = null;
   } catch (error) {
@@ -681,10 +698,23 @@ ipcMain.handle('updates:check', async () => {
   await checkGithubUpdate();
   return { ok: true };
 });
-ipcMain.handle('updates:install', () => {
-  if (!updatePrepared) return { ok: false, message: 'Обновление ещё не загружено.' };
-  app.quit();
-  return { ok: true };
+ipcMain.handle('updates:install', async () => {
+  if (!preparedUpdate?.installerPath) return { ok: false, message: 'Обновление ещё не загружено.' };
+  if (updateInstalling) return { ok: false, message: 'Установка уже запускается.' };
+  updateInstalling = true;
+  try {
+    await prepareAndLaunchInstaller(
+      preparedUpdate.installerPath,
+      path.dirname(app.getPath('exe')),
+      preparedUpdate.version,
+    );
+    app.quit();
+    return { ok: true };
+  } catch (error) {
+    updateInstalling = false;
+    send('update', { state: 'error', message: 'Не удалось запустить установщик: ' + (error.message || String(error)) });
+    return { ok: false, message: error.message || String(error) };
+  }
 });
 ipcMain.handle('approval:respond', (_event, requestId, approved) => {
   const resolve = approvalWaiters.get(requestId);
