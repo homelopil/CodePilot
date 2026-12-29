@@ -1,4 +1,4 @@
-# CodePilot Desktop 0.2.1
+# CodePilot Desktop 0.2.4
 
 Настольный AI coding agent для Windows 10/11 x64 на Electron + React. Приложение бесплатное; для работы ИИ нужна модель/API-провайдер, у которого могут быть собственные лимиты и оплата.
 
