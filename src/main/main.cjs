@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { spawn } = require('node:child_process');
@@ -9,6 +9,10 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const updateConfig = require('../../update-config.json');
 const providerClient = require('./providers/provider-client.cjs');
+
+// Use Chromium's network stack for provider requests: it respects the desktop proxy configuration
+// and avoids relying on Node/undici's separate HTTP transport.
+const providerFetch = (...args) => net.fetch(...args);
 
 let mainWindow;
 let projectRoot = null;
@@ -287,6 +291,7 @@ async function callModel(messages, useTools = true, config = settings) {
     model: config.model || settings.model,
     messages,
     tools: useTools ? tools : undefined,
+    fetchImpl: providerFetch,
   });
 }
 
@@ -541,6 +546,7 @@ ipcMain.handle('provider:models', async (_event, config = {}) => {
     provider: config.provider || settings.provider,
     baseUrl: config.baseUrl || settings.baseUrl,
     apiKey,
+    fetchImpl: providerFetch,
   });
 });
 ipcMain.handle('provider:test', async (_event, config = {}) => {
@@ -550,6 +556,7 @@ ipcMain.handle('provider:test', async (_event, config = {}) => {
     baseUrl: config.baseUrl || settings.baseUrl,
     apiKey,
     model: config.model || settings.model,
+    fetchImpl: providerFetch,
   });
 });
 ipcMain.handle('agent:run', async (_event, messages, options) => runAgent(messages, options || {}));
