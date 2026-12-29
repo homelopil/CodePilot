@@ -19,3 +19,16 @@
 .agent-settings-modal{width:min(590px,100%)}.agent-range{width:100%;accent-color:#9279e8;margin:10px 0}.agent-check{display:flex;align-items:center;gap:9px;margin:17px 0;color:#c9c8d2;font-size:11px}.agent-check input{accent-color:#9279e8;width:15px;height:15px}.agent-instructions{height:105px!important;resize:vertical;padding:10px!important;line-height:1.5}.agent-settings-modal .settings-actions{margin-top:20px}
 
 .update-pill{max-width:260px;white-space:nowrap}.update-current{background:#1b2823;border-color:#315744;color:#a6d9bb}.update-error{max-width:300px}
+
+/* Unified settings center */
+.settings-hub{width:min(650px,100%);max-height:min(86vh,780px);display:flex;flex-direction:column;overflow:hidden}
+.settings-tabs{display:flex;gap:5px;margin:18px 0 0;padding-bottom:10px;border-bottom:1px solid #30313a;flex-wrap:wrap}
+.settings-tabs button{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:7px;background:transparent;color:#92939f;padding:8px 11px;font-size:10px;cursor:pointer}
+.settings-tabs button:hover{background:#24252c;color:#ddd}
+.settings-tabs button.active{background:#29233b;border-color:#554675;color:#d4c7ff}
+.settings-content{overflow:auto;min-height:0;padding:2px 2px 4px 0}
+.settings-info-card{display:flex;flex-direction:column;gap:7px;padding:14px;margin:12px 0;border:1px solid #34343e;border-radius:8px;background:#14151b}
+.settings-info-card strong{font-size:17px;color:#e5e2ef}
+.settings-status-text{font-size:10px;line-height:1.55;color:#999aa5;overflow-wrap:anywhere}
+.update-progress{height:5px;background:#30303a;border-radius:5px;overflow:hidden;margin:13px 0}
+.update-progress div{height:100%;background:#9279e8;transition:width .2s}
