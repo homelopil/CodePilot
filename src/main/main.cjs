@@ -400,80 +400,108 @@ function updaterPowerShellSource() {
   [Parameter(Mandatory=$true)][string]$InstallerPath,
   [Parameter(Mandatory=$true)][string]$InstallDirectory,
   [Parameter(Mandatory=$true)][int]$ParentProcessId,
-  [Parameter(Mandatory=$true)][string]$ExecutablePath
+  [Parameter(Mandatory=$true)][string]$ExecutablePath,
+  [Parameter(Mandatory=$true)][string]$LogPath,
+  [Parameter(Mandatory=$true)][string]$ReadyPath
 )
 $ErrorActionPreference = 'Stop'
-$logPath = Join-Path $env:TEMP 'CodePilot-Updater.log'
+function Log([string]$Message) {
+  Add-Content -LiteralPath $LogPath -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
+}
 try {
-  Start-Transcript -Path $logPath -Append | Out-Null
-  Write-Output "Waiting for CodePilot process $ParentProcessId to exit..."
-  while (Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue) {
-    Start-Sleep -Milliseconds 500
-  }
-  if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
-    throw "Installer not found: $InstallerPath"
-  }
-  # NSIS requires /D= as the final argument and the directory value must not be quoted.
-  # The installer treats the remainder of the command line as the destination, including spaces.
-  $argumentLine = '/S /D=' + $InstallDirectory
-  Write-Output "Starting installer: $InstallerPath"
-  Write-Output "Target directory: $InstallDirectory"
-  $installer = Start-Process -FilePath $InstallerPath -ArgumentList $argumentLine -Wait -PassThru
-  Write-Output "Installer exit code: $($installer.ExitCode)"
-  if ($installer.ExitCode -ne 0) {
-    throw "Installer failed with exit code $($installer.ExitCode)"
-  }
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null
+  Log "Updater started. PID=$PID"
+  Set-Content -LiteralPath $ReadyPath -Value 'started' -Encoding ASCII
+  Log "Waiting for CodePilot PID $ParentProcessId to exit."
+  while (Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
+  if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { throw "Installer not found: $InstallerPath" }
+  Log "Installer exists: $InstallerPath"
+  Log "Install directory: $InstallDirectory"
+  # NSIS expects /D= as the final raw argument; the remainder is the install path.
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $InstallerPath
+  $psi.Arguments = '/S /D=' + $InstallDirectory
+  $psi.WorkingDirectory = Split-Path -Parent $InstallerPath
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $installer = [System.Diagnostics.Process]::Start($psi)
+  if ($null -eq $installer) { throw 'Windows did not start the installer process.' }
+  Log "Installer started. PID=$($installer.Id)"
+  $installer.WaitForExit()
+  Log "Installer exit code: $($installer.ExitCode)"
+  if ($installer.ExitCode -ne 0) { throw "Installer failed with exit code $($installer.ExitCode)" }
   $restartPath = $ExecutablePath
-  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) {
-    $restartPath = Join-Path $InstallDirectory 'CodePilot.exe'
-  }
-  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) {
-    throw "Updated CodePilot executable was not found in $InstallDirectory"
-  }
-  Start-Sleep -Seconds 2
-  Start-Process -FilePath $restartPath | Out-Null
-  Write-Output "CodePilot restarted from: $restartPath"
-  Start-Sleep -Seconds 2
+  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { $restartPath = Join-Path $InstallDirectory 'CodePilot.exe' }
+  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { throw "Updated executable not found: $restartPath" }
+  Log "Starting updated app: $restartPath"
+  Start-Process -FilePath $restartPath -WorkingDirectory (Split-Path -Parent $restartPath) | Out-Null
+  Log 'Restart command sent.'
+  Start-Sleep -Seconds 3
   Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
 } catch {
-  Write-Output ("UPDATE ERROR: " + $_.Exception.Message)
+  Log ("UPDATE ERROR: " + $_.Exception.ToString())
 } finally {
-  try { Stop-Transcript | Out-Null } catch { }
+  Log 'Updater finished.'
 }`;
 }
 
 async function prepareAndLaunchInstaller(installerPath, installDirectory, version) {
   const tempDir = path.join(app.getPath('temp'), 'CodePilotUpdates');
   await fs.mkdir(tempDir, { recursive: true });
-  const scriptPath = path.join(tempDir, `install-${version.replace(/[^0-9.]/g, '_')}.ps1`);
+  const safeVersion = version.replace(/[^0-9.]/g, '_');
+  const scriptPath = path.join(tempDir, `install-${safeVersion}.ps1`);
+  const logPath = path.join(tempDir, 'update.log');
+  const readyPath = path.join(tempDir, `updater-${safeVersion}.started`);
+  await fs.rm(readyPath, { force: true }).catch(() => undefined);
   await fs.writeFile(scriptPath, updaterPowerShellSource(), 'utf8');
-
-  const powershellPath = path.join(
-    process.env.SystemRoot || 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe',
-  );
+  await fs.writeFile(logPath, `[${new Date().toISOString()}] Launch requested for CodePilot ${version}.\\n`, { flag: 'a' });
+  const powershellPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   await new Promise((resolve, reject) => {
     const child = spawn(powershellPath, [
-      '-NoProfile',
-      '-ExecutionPolicy', 'Bypass',
-      '-WindowStyle', 'Hidden',
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
       '-File', scriptPath,
       '-InstallerPath', installerPath,
       '-InstallDirectory', installDirectory,
       '-ParentProcessId', String(process.pid),
       '-ExecutablePath', app.getPath('exe'),
+      '-LogPath', logPath,
+      '-ReadyPath', readyPath,
     ], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.once('error', reject);
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Обновлятор не подтвердил запуск за 10 секунд. Лог: ' + logPath));
+    }, 10000);
+    child.once('error', error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    });
     child.once('spawn', () => {
       child.unref();
-      resolve();
+      const startedAt = Date.now();
+      const poll = setInterval(async () => {
+        if (settled) { clearInterval(poll); return; }
+        try {
+          await fs.access(readyPath);
+          settled = true;
+          clearTimeout(timeout);
+          clearInterval(poll);
+          resolve();
+        } catch {
+          if (Date.now() - startedAt > 10000) {
+            settled = true;
+            clearTimeout(timeout);
+            clearInterval(poll);
+            reject(new Error('PowerShell не создал маркер запуска. Лог: ' + logPath));
+          }
+        }
+      }, 200);
     });
   });
 }
-
 async function checkGithubUpdate() {
   if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updateInstalling) return;
   updateCheckInFlight = true;
