@@ -193,7 +193,7 @@ async function executeTool(name, args, autonomous = false, fullAccess = false) {
       return { ok: true, path: args.path, content: content.slice(0, MAX_FILE_CHARS), truncated: content.length > MAX_FILE_CHARS };
     }
     if (name === 'search_files') {
-      const root = ensureProject();
+      const root = ensureWorkspace();
       const query = String(args.query || '');
       if (!query) throw new Error('Пустой поисковый запрос.');
       const matches = [];
