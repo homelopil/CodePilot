@@ -10,6 +10,8 @@ declare global {
       readFile: (relativePath: string) => Promise<string>;
       saveFile: (relativePath: string, content: string) => Promise<boolean>;
       getSettings: () => Promise<AppSettings>;
+      getAgentSettings: () => Promise<AgentSettings>;
+      saveAgentSettings: (settings: AgentSettings) => Promise<AgentSettings>;
       saveSettings: (settings: SettingsInput) => Promise<AppSettings>;
       clearApiKey: () => Promise<AppSettings>;
       fetchModels: (config: { provider: string; baseUrl: string; apiKey: string }) => Promise<{ id: string; name: string }[]>;
@@ -29,6 +31,7 @@ declare global {
 export type TreeEntry = { name: string; path: string; type: 'file' | 'directory' };
 export type ChatAttachment = { name: string; kind: 'image' | 'text'; mimeType: string; size: number; dataUrl?: string; textContent?: string };
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] };
+export type AgentSettings = { maxSteps: number; responseStyle: 'concise' | 'balanced' | 'detailed'; customInstructions: string; autonomousByDefault: boolean };
 export type AppSettings = { provider: string; baseUrl: string; model: string; hasApiKey: boolean };
 export type SettingsInput = { provider: string; baseUrl: string; model: string; apiKey: string };
 export type ApprovalRequest = { requestId: string; kind: 'write' | 'command'; path?: string; reason?: string; preview?: string; contentLength?: number; command?: string };
