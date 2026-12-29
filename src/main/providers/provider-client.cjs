@@ -45,18 +45,22 @@ function extractErrorDetails(data, raw) {
   return { message: String(message || raw || 'Сервер не вернул описание ошибки.').trim().slice(0, 1800), code: '', type: '' };
 }
 
-function explainForbidden(code, message, endpoint) {
+function explainForbidden(code, message, endpoint, requestId) {
   if (code === 'model_permission_blocked_org') {
     return 'Модель запрещена политикой организации Groq. Владелец организации должен разрешить её в Organization → Limits. CodePilot не может снять это ограничение.';
   }
   if (code === 'model_permission_blocked_project') {
     return 'Модель запрещена политикой проекта Groq. Проверь Project → Limits для проекта, которому принадлежит API-ключ. CodePilot не может снять это ограничение.';
   }
-  const lower = String(message || '').toLowerCase();
-  if (lower.includes('access denied') || lower.includes('network settings') || lower.includes('cloudflare')) {
-    return 'Сервер или сетевой фильтр отклонил доступ. Проверь ответ провайдера и доступность API из этой сети.';
+  const lower = String(message || '').trim().toLowerCase();
+  const edgeId = String(requestId || '').toLowerCase();
+  if (edgeId.startsWith('cf-ray:') && (lower === 'forbidden' || lower.includes('cloudflare'))) {
+    return 'Получен обычный ответ Forbidden вместе с Cloudflare Ray ID, а не структурированная ошибка модели Groq. Это указывает на отказ на сетевом периметре/edge и само по себе НЕ доказывает, что модель запрещена. Следующий шаг — проверить тот же API-ключ, тот же проект, тот же endpoint и ту же модель вне CodePilot; если там запрос проходит, передать Cloudflare Ray ID в поддержку Groq и проверить сетевой фильтр.';
   }
-  return 'Провайдер вернул HTTP 403 (доступ запрещён) для ' + endpoint + '. Проверь права ключа, проект/организацию и разрешения выбранной модели. Если Playground работает, сравни выбранный там проект с проектом, которому принадлежит ключ CodePilot.';
+  if (lower.includes('access denied') || lower.includes('network settings') || lower.includes('cloudflare')) {
+    return 'Сервер или сетевой фильтр отклонил доступ. Сравни тот же ключ, проект и endpoint в другом клиенте; если там запрос проходит, передай ID запроса провайдеру.';
+  }
+  return 'Провайдер вернул HTTP 403 (доступ запрещён) для ' + endpoint + '. Проверь права ключа, проект/организацию и разрешения модели. Если Playground работает, убедись, что там выбран тот же проект и используется тот же ключ.';
 }
 
 async function requestJson({ fetchImpl = globalThis.fetch, endpoint, operation, apiKey, method = 'GET', body, provider, timeoutMs = DEFAULT_TIMEOUT_MS }) {
@@ -95,8 +99,8 @@ async function requestJson({ fetchImpl = globalThis.fetch, endpoint, operation, 
       'Адрес: ' + endpoint,
       'Ответ сервера: ' + details.message,
     ];
-    if (response.status === 403) lines.push('Что проверить: ' + explainForbidden(details.code, details.message, endpoint));
-    if (requestId) lines.push('ID запроса: ' + requestId);
+    if (requestId) lines.push((requestId.toLowerCase().startsWith('cf-ray:') ? 'Cloudflare Ray ID: ' : 'ID запроса: ') + requestId.replace(/^cf-ray:\s*/i, ''));
+    if (response.status === 403) lines.push('Диагностика: ' + explainForbidden(details.code, details.message, endpoint, requestId));
     const error = new Error(lines.join('\n'));
     error.status = response.status;
     error.code = details.code;
@@ -141,4 +145,42 @@ async function createChatCompletion({ baseUrl, apiKey, provider, model, messages
   return message;
 }
 
-module.exports = { normalizeBaseUrl, buildEndpoint, extractErrorDetails, explainForbidden, listModels, createChatCompletion };
+
+async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl, timeoutMs }) {
+  if (!String(model || '').trim()) throw new Error('Выбери модель в настройках.');
+  let models = null;
+  try {
+    models = await listModels({ baseUrl, apiKey, provider, fetchImpl, timeoutMs });
+  } catch (error) {
+    // Некоторые OpenAI-совместимые серверы не реализуют /models. Для них проверяем chat напрямую.
+    if (![404, 405, 501].includes(Number(error && error.status))) {
+      error.message = 'ЭТАП 1/2 — проверка доступа к API завершилась ошибкой.\n' + (error.message || String(error));
+      throw error;
+    }
+  }
+
+  if (models) {
+    const found = models.some(item => item.id === String(model).trim());
+    if (!found) {
+      const error = new Error('ЭТАП 1/2 — API доступен, но выбранная модель отсутствует в списке моделей этого ключа. Проверь точный ID модели и проект, к которому привязан ключ. Запрос чата не отправлялся.');
+      error.code = 'MODEL_NOT_AVAILABLE';
+      throw error;
+    }
+  }
+
+  try {
+    await createChatCompletion({
+      baseUrl, apiKey, provider, model,
+      messages: [{ role: 'user', content: 'Ответь одним словом: подключение работает.' }],
+      fetchImpl, timeoutMs,
+    });
+  } catch (error) {
+    error.message = 'ЭТАП 1/2 — доступ к API: ' + (models ? 'успешно.' : 'endpoint /models не поддерживается, продолжили проверку напрямую.') +
+      '\nЭТАП 2/2 — проверка выбранной модели завершилась ошибкой.\n' + (error.message || String(error));
+    throw error;
+  }
+
+  return 'ЭТАП 1/2 — доступ к API: ' + (models ? 'успешно, получено моделей: ' + models.length : 'endpoint /models не поддерживается; проверка продолжена напрямую.') +
+    '\nЭТАП 2/2 — запрос выбранной модели: успешно. Подключение работает.';
+}
+\nmodule.exports = { normalizeBaseUrl, buildEndpoint, extractErrorDetails, explainForbidden, listModels, createChatCompletion, diagnoseConnection };
