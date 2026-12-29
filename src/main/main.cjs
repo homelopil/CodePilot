@@ -451,7 +451,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   ], { detached: true, stdio: 'ignore', windowsHide: true });
   child.once('error', error => {
     updatePrepared = false;
-    emit('update', { state: 'error', message: `Не удалось запустить установщик обновления: ${error.message}` });
+    send('update', { state: 'error', message: `Не удалось запустить установщик обновления: ${error.message}` });
   });
   child.unref();
 }
@@ -461,7 +461,7 @@ async function checkGithubUpdate() {
   updateCheckInFlight = true;
   let tempInstaller = null;
   try {
-    emit('update', { state: 'checking', message: 'Проверяем обновления на GitHub…' });
+    send('update', { state: 'checking', message: 'Проверяем обновления на GitHub…' });
     const releaseUrl = 'https://api.github.com/repos/' + UPDATE_REPOSITORY + '/releases/latest';
     const releaseResponse = await providerFetch(releaseUrl, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CodePilot-Updater' },
@@ -479,7 +479,7 @@ async function checkGithubUpdate() {
 
     const currentVersion = app.getVersion();
     if (compareVersions(latestVersion, currentVersion) <= 0) {
-      emit('update', { state: 'current', version: currentVersion, message: 'Установлена последняя версия CodePilot ' + currentVersion + '.' });
+      send('update', { state: 'current', version: currentVersion, message: 'Установлена последняя версия CodePilot ' + currentVersion + '.' });
       return;
     }
 
@@ -491,7 +491,7 @@ async function checkGithubUpdate() {
       throw new Error('GitHub не предоставил SHA-256 установщика. Обновление отменено для безопасности.');
     }
 
-    emit('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
+    send('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
     const downloadResponse = await providerFetch(asset.browser_download_url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(10 * 60 * 1000),
@@ -510,11 +510,11 @@ async function checkGithubUpdate() {
       receivedBytes += chunk.length;
       if (totalBytes > 0) {
         const percent = Math.min(99, Math.floor(receivedBytes / totalBytes * 100));
-        if (percent !== lastProgress) { lastProgress = percent; emit('update', { state: 'downloading', version: latestVersion, percent, message: `Загрузка CodePilot ${latestVersion}: ${percent}%` }); }
+        if (percent !== lastProgress) { lastProgress = percent; send('update', { state: 'downloading', version: latestVersion, percent, message: `Загрузка CodePilot ${latestVersion}: ${percent}%` }); }
       }
       callback(null, chunk);
     }});
-    emit('update', { state: 'downloading', version: latestVersion, percent: 0, message: 'Загружаем установщик…' });
+    send('update', { state: 'downloading', version: latestVersion, percent: 0, message: 'Загружаем установщик…' });
     await pipeline(Readable.fromWeb(downloadResponse.body), progressStream, createWriteStream(tempInstaller));
 
     const hash = crypto.createHash('sha256');
@@ -533,7 +533,7 @@ async function checkGithubUpdate() {
     const installDirectory = path.dirname(app.getPath('exe'));
     await prepareAndLaunchInstaller(tempInstaller, installDirectory, latestVersion);
     updatePrepared = true;
-    emit('update', {
+    send('update', {
       state: 'downloaded',
       percent: 100,
       version: latestVersion,
@@ -543,7 +543,7 @@ async function checkGithubUpdate() {
   } catch (error) {
     if (tempInstaller) await fs.rm(tempInstaller, { force: true }).catch(() => undefined);
     console.error('[github-updater]', error);
-    emit('update', { state: 'error', message: 'Ошибка обновления: ' + (error.message || String(error)) });
+    send('update', { state: 'error', message: 'Ошибка обновления: ' + (error.message || String(error)) });
   } finally {
     updateCheckInFlight = false;
   }
