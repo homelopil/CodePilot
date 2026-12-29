@@ -7,8 +7,9 @@ import {
   Gauge, GitBranch, Loader2, MessageSquare, MoreHorizontal, PanelLeftClose, Paperclip, Play,
   Plus, RefreshCw, Search, Settings, ShieldCheck, Sparkles, Terminal, X, Zap,
 } from 'lucide-react';
-import type { AgentEvent, AppSettings, ApprovalRequest, ChatAttachment, ChatMessage, TreeEntry, UpdateEvent } from './types';
+import type { AgentEvent, AppSettings, ApprovalRequest, AgentSettings, ChatAttachment, ChatMessage, TreeEntry, UpdateEvent } from './types';
 
+const initialAgentSettings: AgentSettings = { maxSteps: 30, responseStyle: 'balanced', customInstructions: '', autonomousByDefault: false };
 const initialSettings: AppSettings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', hasApiKey: false };
 
 function FileNode({ entry, depth, onOpen, expanded, children, onToggle }: {
@@ -116,6 +117,14 @@ function ApprovalModal({ request, onDecision }: { request: ApprovalRequest; onDe
   </div></div>;
 }
 
+function AgentSettingsModal({ initial, onClose, onSaved }: { initial: AgentSettings; onClose: () => void; onSaved: (settings: AgentSettings) => void }) {
+  const [value, setValue] = useState<AgentSettings>(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save() { setBusy(true); setError(''); try { const saved = await window.codepilot.saveAgentSettings(value); onSaved(saved); onClose(); } catch (e: any) { setError(e.message || 'Не удалось сохранить настройки агента.'); } finally { setBusy(false); } }
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className="modal agent-settings-modal"><div className="modal-head"><div><div className="eyebrow">ПОВЕДЕНИЕ И ИНСТРУМЕНТЫ</div><h2>Настройки агента</h2></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div><p className="modal-desc">Эти параметры управляют тем, как CodePilot выполняет задачи. Настройки сохраняются отдельно от подключения модели.</p><label className="field-label">Стиль ответов</label><select className="text-input" value={value.responseStyle} onChange={e => setValue(v => ({ ...v, responseStyle: e.target.value as AgentSettings['responseStyle'] }))}><option value="concise">Краткий</option><option value="balanced">Сбалансированный</option><option value="detailed">Подробный</option></select><label className="field-label">Максимум шагов агента: {value.maxSteps}</label><input className="agent-range" type="range" min="5" max="50" step="1" value={value.maxSteps} onChange={e => setValue(v => ({ ...v, maxSteps: Number(e.target.value) }))}/><div className="field-hint">Ограничивает длину многошаговой работы, чтобы агент не зацикливался.</div><label className="agent-check"><input type="checkbox" checked={value.autonomousByDefault} onChange={e => setValue(v => ({ ...v, autonomousByDefault: e.target.checked }))}/> Включать автономный режим по умолчанию</label><label className="field-label">Дополнительные инструкции агенту</label><textarea className="text-input agent-instructions" value={value.customInstructions} onChange={e => setValue(v => ({ ...v, customInstructions: e.target.value }))} placeholder="Например: сначала изучай структуру проекта, делай небольшие изменения и запускай подходящие тесты…"/><div className="field-hint">Не добавляй сюда пароли, API-ключи и другие секреты.</div>{error && <div className="notice error-notice">{error}</div>}<div className="settings-actions"><button className="secondary-btn" onClick={onClose}>Отмена</button><button className="primary-btn" onClick={save} disabled={busy}>{busy ? <Loader2 className="spin" size={15}/> : <Check size={15}/>} Сохранить настройки агента</button></div></div></div>;
+}
+
 export default function App() {
   const [project, setProject] = useState<{ path: string; name: string; kind: 'project' | 'workspace' } | null>(null);
   const [tree, setTree] = useState<TreeEntry[]>([]);
@@ -128,6 +137,8 @@ export default function App() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAgentSettings, setShowAgentSettings] = useState(false);
+  const [agentSettings, setAgentSettings] = useState<AgentSettings>(initialAgentSettings);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
   const [working, setWorking] = useState(false);
   const [autonomous, setAutonomous] = useState(false);
@@ -156,6 +167,7 @@ export default function App() {
   useEffect(() => {
     window.codepilot.getProject().then(setProject);
     window.codepilot.getSettings().then(setSettings).catch(() => undefined);
+    window.codepilot.getAgentSettings().then(value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }).catch(() => undefined);
   }, []);
   useEffect(() => { refreshTree(); }, [refreshTree]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, activities]);
@@ -244,7 +256,7 @@ export default function App() {
         </div>}
       </main>
       <section className="agent-pane">
-        <div className="agent-header"><div className="agent-title-wrap"><div className="agent-icon"><Sparkles size={16}/></div><div><div className="agent-title">CodePilot Agent</div><div className="agent-subtitle">{project?.name || 'Личная рабочая область'}</div></div></div><div className="agent-head-actions"><button className="tiny-icon" title="Новая сессия" onClick={() => { setMessages([]); setActivities([]); setErrorBanner(''); }}><Plus size={16}/></button><button className="tiny-icon" title="Настройки модели" onClick={() => setShowSettings(true)}><MoreHorizontal size={17}/></button></div></div>
+        <div className="agent-header"><div className="agent-title-wrap"><div className="agent-icon"><Sparkles size={16}/></div><div><div className="agent-title">CodePilot Agent</div><div className="agent-subtitle">{project?.name || 'Личная рабочая область'}</div></div></div><div className="agent-head-actions"><button className="tiny-icon" title="Новая сессия" onClick={() => { setMessages([]); setActivities([]); setErrorBanner(''); }}><Plus size={16}/></button><button className="tiny-icon" title="Настройки агента" onClick={() => setShowAgentSettings(true)}><MoreHorizontal size={17}/></button></div></div>
         <div className="agent-mode-row"><div className="mode-chip active"><Bot size={13}/> Agent</div><button className={`mode-chip autonomous-toggle ${autonomous ? 'active' : ''}`} onClick={() => setAutonomous(v => !v)} title="Автономно выполняет многошаговые задачи; опасные команды по-прежнему требуют подтверждения"><Zap size={13}/>{autonomous ? 'Автономно: ВКЛ' : 'Автономный режим'}</button><button className={`mode-chip full-access-toggle ${fullAccess ? 'active' : ''}`} onClick={() => { if (fullAccess) { setFullAccess(false); return; } if (window.confirm('Разрешить CodePilot запускать команды Windows за пределами папки проекта? Агент сможет запускать программы и изменять системные файлы. Опасные операции всё равно потребуют отдельного подтверждения. Разрешение действует до закрытия приложения или отключения кнопки.')) setFullAccess(true); }} title="Разрешить системные команды Windows на время этой сессии"><ShieldCheck size={13}/>{fullAccess ? 'Полный доступ: ВКЛ' : 'Полный доступ'}</button><div className="model-short" title={settings.model}>{settings.model ? settings.model.split('/').pop() : 'Нет модели'}</div></div>
         <div className="chat-scroll">
           {messages.length === 0 ? <div className="chat-empty"><div className="chat-empty-icon"><Bot size={24}/></div><h3>Что будем создавать?</h3><p>Можно задать обычный вопрос или поручить задачу. Для работы с файлами агент использует текущую рабочую область.</p><div className="prompt-suggestions"><button onClick={() => setInput('Изучи структуру проекта и расскажи, как он устроен.')}>Изучи структуру проекта <ArrowUpRightIcon/></button><button onClick={() => setInput('Найди потенциальные ошибки и предложи план исправления.')}>Найди ошибки в коде <ArrowUpRightIcon/></button><button onClick={() => setInput('Объясни, как запустить и протестировать этот проект.')}>Как запустить проект? <ArrowUpRightIcon/></button></div></div> : <div className="messages-list">{messages.map((message, index) => <div className={`message ${message.role}`} key={index}><div className="message-avatar">{message.role === 'assistant' ? <Sparkles size={14}/> : 'Я'}</div><div className="message-body"><div className="message-author">{message.role === 'assistant' ? 'CodePilot' : 'Вы'}</div>{message.attachments?.length ? <div className="message-attachments">{message.attachments.map((file, fileIndex) => <div className="message-attachment" key={file.name + fileIndex}>{file.kind === 'image' && file.dataUrl ? <img src={file.dataUrl} alt={file.name}/> : <File size={14}/>}<span>{file.name}</span></div>)}</div> : null}{message.content ? <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : message.role === 'assistant' && working ? <div className="thinking"><span/><span/><span/> <em>Агент думает…</em></div> : null}</div></div>)}
@@ -256,6 +268,7 @@ export default function App() {
       </section>
     </div>
     {showSettings && <SettingsModal initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings}/>}
+    {showAgentSettings && <AgentSettingsModal initial={agentSettings} onClose={() => setShowAgentSettings(false)} onSaved={setAgentSettings}/ >}
     {approval && <ApprovalModal request={approval} onDecision={decideApproval}/>}
   </div>;
 }
