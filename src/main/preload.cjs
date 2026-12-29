@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('codepilot', {
   readFile: (relativePath) => ipcRenderer.invoke('project:read-file', relativePath),
   saveFile: (relativePath, content) => ipcRenderer.invoke('project:save-file', relativePath, content),
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  getAgentSettings: () => ipcRenderer.invoke('agent-settings:get'),
+  saveAgentSettings: (settings) => ipcRenderer.invoke('agent-settings:save', settings),
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   clearApiKey: () => ipcRenderer.invoke('settings:clear-key'),
   fetchModels: (config) => ipcRenderer.invoke('provider:models', config),
