@@ -8,6 +8,7 @@ const { pipeline } = require('node:stream/promises');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const updateConfig = require('../../update-config.json');
+const providerClient = require('./providers/provider-client.cjs');
 
 let mainWindow;
 let projectRoot = null;
@@ -276,84 +277,17 @@ async function executeTool(name, args, autonomous = false, fullAccess = false) {
   }
 }
 
-function getChatEndpoint(config = settings) {
-  const base = String(config.baseUrl || 'https://openrouter.ai/api/v1').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('Укажи адрес API в настройках.');
-  return base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-}
-
-function describeEndpoint(endpoint) {
-  try {
-    const url = new URL(endpoint);
-    return `${url.host}${url.pathname}`;
-  } catch {
-    return 'некорректный адрес API';
-  }
-}
-
-function extractProviderError(data, raw) {
-  const providerError = data?.error;
-  if (providerError && typeof providerError === 'object') {
-    const message = typeof providerError.message === 'string' ? providerError.message.trim() : '';
-    const type = typeof providerError.type === 'string' ? providerError.type.trim() : '';
-    const code = typeof providerError.code === 'string' ? providerError.code.trim() : '';
-    const details = [message, type && `тип: ${type}`, code && `код: ${code}`].filter(Boolean);
-    if (details.length) return details.join(' | ').slice(0, 1800);
-    try { return JSON.stringify(providerError).slice(0, 1800); } catch { /* use raw body */ }
-  }
-  const candidates = [data?.message, data?.detail, providerError?.status];
-  const value = candidates.find(item => typeof item === 'string' && item.trim());
-  if (value) return value.trim().slice(0, 1800);
-  return String(raw || 'Сервер не вернул описание ошибки.').trim().slice(0, 1800);
-}
-
-async function readApiResponse(response, endpoint, operation) {
-  const raw = await response.text();
-  let data = null;
-  try { data = raw ? JSON.parse(raw) : null; } catch { /* non-JSON provider response */ }
-  if (!response.ok) {
-    const detail = extractProviderError(data, raw);
-    const requestId = response.headers.get('x-request-id')
-      || response.headers.get('request-id')
-      || response.headers.get('x-goog-request-id');
-    const error = new Error(
-      `${operation}: HTTP ${response.status}${response.statusText ? ` (${response.statusText})` : ''}.\n` +
-      `Адрес: ${describeEndpoint(endpoint)}\n` +
-      `Ответ сервера: ${detail}` +
-      (requestId ? `\nID запроса: ${requestId}` : '')
-    );
-    error.status = response.status;
-    error.requestId = requestId || '';
-    throw error;
-  }
-  if (!data || typeof data !== 'object') {
-    throw new Error(`${operation}: сервер вернул не JSON. Адрес: ${describeEndpoint(endpoint)}. Ответ: ${String(raw).slice(0, 500)}`);
-  }
-  return data;
-}
-
 async function callModel(messages, useTools = true, config = settings) {
   const apiKey = config.apiKey || getApiKey();
   if (!apiKey) throw new Error('Добавь API-ключ в настройках.');
-  if (!config.model) throw new Error('Выбери модель в настройках.');
-  const endpoint = getChatEndpoint(config);
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      ...(config.provider === 'OpenRouter' ? { 'HTTP-Referer': 'https://codepilot.local', 'X-Title': 'CodePilot' } : {}),
-    },
-    body: JSON.stringify({ model: config.model, messages, ...(useTools ? { tools, tool_choice: 'auto' } : {}) }),
-    signal: AbortSignal.timeout(60000),
+  return providerClient.createChatCompletion({
+    provider: config.provider || settings.provider,
+    baseUrl: config.baseUrl || settings.baseUrl,
+    apiKey,
+    model: config.model || settings.model,
+    messages,
+    tools: useTools ? tools : undefined,
   });
-  const data = await readApiResponse(response, endpoint, useTools ? 'Запрос модели с инструментами' : 'Проверка подключения');
-  const message = data?.choices?.[0]?.message;
-  if (!message) {
-    const detail = data?.error?.message || 'В ответе отсутствует choices[0].message.';
-    throw new Error(`Несовместимый формат Chat Completions API (${describeEndpoint(endpoint)}): ${String(detail).slice(0, 1000)}`);
-  }
-  return message;
 }
 
 async function runAgent(userMessages, options = {}) {
@@ -603,24 +537,18 @@ ipcMain.handle('settings:save', async (_event, input) => {
 ipcMain.handle('settings:clear-key', async () => { settings.encryptedApiKey = ''; await persistSettings(); return publicSettings(); });
 ipcMain.handle('provider:models', async (_event, config = {}) => {
   const apiKey = config.apiKey || getApiKey();
-  const base = String(config.baseUrl || settings.baseUrl || '').trim().replace(/\/+$/, '');
-  if (!base) throw new Error('Укажи адрес API в настройках.');
-  const endpoint = `${base}/models`;
-  const response = await fetch(endpoint, {
-    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-    signal: AbortSignal.timeout(30000),
+  return providerClient.listModels({
+    provider: config.provider || settings.provider,
+    baseUrl: config.baseUrl || settings.baseUrl,
+    apiKey,
   });
-  const data = await readApiResponse(response, endpoint, 'Получение списка моделей');
-  if (!Array.isArray(data.data)) {
-    throw new Error(`Список моделей вернулся в неожиданном формате (${describeEndpoint(endpoint)}). Ожидался массив data[].`);
-  }
-  return data.data
-    .filter(model => model && typeof model.id === 'string' && model.id.trim())
-    .map(model => ({ id: model.id, name: typeof model.name === 'string' && model.name ? model.name : model.id }))
-    .sort((a, b) => a.id.localeCompare(b.id));
 });
 ipcMain.handle('provider:test', async (_event, config = {}) => {
-  const message = await callModel([{ role: 'user', content: 'Ответь одним словом: подключение работает.' }], false, config);
+  const message = await callModel(
+    [{ role: 'user', content: 'Ответь одним словом: подключение работает.' }],
+    false,
+    config,
+  );
   return message.content || 'Подключение работает.';
 });
 ipcMain.handle('agent:run', async (_event, messages, options) => runAgent(messages, options || {}));

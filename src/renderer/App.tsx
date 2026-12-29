@@ -53,6 +53,7 @@ function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; on
   const presets: Record<string, string> = {
     OpenRouter: 'https://openrouter.ai/api/v1',
     OpenAI: 'https://api.openai.com/v1',
+    Groq: 'https://api.groq.com/openai/v1',
     'Совместимый API': 'https://your-provider.example/v1',
   };
   const handleProvider = (value: string) => { setProvider(value); setBaseUrl(presets[value]); setModels([]); };
@@ -86,7 +87,7 @@ function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; on
       <p className="modal-desc">CodePilot не включает собственную нейросеть. Подключи облачный API — ключ хранится локально в защищённом хранилище Windows.</p>
       <label className="field-label">Провайдер</label>
       <select value={provider} onChange={e => handleProvider(e.target.value)} className="text-input">
-        <option>OpenRouter</option><option>OpenAI</option><option>Совместимый API</option>
+        <option>OpenRouter</option><option>OpenAI</option><option>Groq</option><option>Совместимый API</option>
       </select>
       <label className="field-label">Адрес API</label>
       <input className="text-input" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" />

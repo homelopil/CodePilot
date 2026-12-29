@@ -1,6 +1,6 @@
 {
   "name": "codepilot-desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Локальное настольное приложение AI coding agent",
   "main": "src/main/main.cjs",
@@ -8,7 +8,8 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
-    "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win nsis"
+    "dist:win": "npm run build && electron-builder --config electron-builder.config.cjs --win nsis",
+    "test": "node --test"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",
