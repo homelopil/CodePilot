@@ -42,13 +42,18 @@ function TreeBranch({ entry, depth, onOpen, refreshKey }: { entry: TreeEntry; de
   </FileNode>;
 }
 
-function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; onClose: () => void; onSaved: (settings: AppSettings) => void }) {
+function SettingsModal({ initial, agentInitial, version, updateStatus, onClose, onSaved, onAgentSaved }: {
+  initial: AppSettings; agentInitial: AgentSettings; version: string; updateStatus: UpdateEvent | null;
+  onClose: () => void; onSaved: (settings: AppSettings) => void; onAgentSaved: (settings: AgentSettings) => void;
+}) {
+  const [tab, setTab] = useState<'model' | 'agent' | 'updates' | 'about'>('model');
   const [provider, setProvider] = useState(initial.provider || 'OpenRouter');
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl || 'https://openrouter.ai/api/v1');
   const [model, setModel] = useState(initial.model || '');
   const [apiKey, setApiKey] = useState('');
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
-  const [busy, setBusy] = useState<'save' | 'models' | 'test' | ''>('');
+  const [agent, setAgent] = useState<AgentSettings>(agentInitial);
+  const [busy, setBusy] = useState<'save' | 'models' | 'test' | 'agent' | ''>('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const presets: Record<string, string> = {
@@ -57,7 +62,7 @@ function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; on
     Groq: 'https://api.groq.com/openai/v1',
     'Совместимый API': 'https://your-provider.example/v1',
   };
-  const handleProvider = (value: string) => { setProvider(value); setBaseUrl(presets[value]); setModels([]); };
+  const handleProvider = (value: string) => { setProvider(value); setBaseUrl(presets[value] || ''); setModels([]); };
   async function loadModels() {
     setBusy('models'); setError(''); setNote('');
     try { const list = await window.codepilot.fetchModels({ provider, baseUrl, apiKey }); setModels(list); setNote(`Получено моделей: ${list.length}`); }
@@ -71,39 +76,74 @@ function SettingsModal({ initial, onClose, onSaved }: { initial: AppSettings; on
     finally { setBusy(''); }
   }
   async function save() {
-    setBusy('save'); setError('');
-    try { const result = await window.codepilot.saveSettings({ provider, baseUrl, model, apiKey }); onSaved(result); onClose(); }
+    setBusy('save'); setError(''); setNote('');
+    try { const result = await window.codepilot.saveSettings({ provider, baseUrl, model, apiKey }); onSaved(result); setNote('Подключение модели сохранено.'); }
     catch (e: any) { setError(e.message || 'Не удалось сохранить настройки.'); }
     finally { setBusy(''); }
   }
-  async function clearKey() {
-    await window.codepilot.clearApiKey();
-    setApiKey('');
-    onSaved({ ...initial, hasApiKey: false });
-    setNote('Сохранённый ключ удалён.');
+  async function saveAgent() {
+    setBusy('agent'); setError(''); setNote('');
+    try { const saved = await window.codepilot.saveAgentSettings(agent); onAgentSaved(saved); setNote('Настройки агента сохранены.'); }
+    catch (e: any) { setError(e.message || 'Не удалось сохранить настройки агента.'); }
+    finally { setBusy(''); }
   }
+  async function clearKey() {
+    try { const result = await window.codepilot.clearApiKey(); onSaved(result); setApiKey(''); setNote('Сохранённый ключ удалён.'); }
+    catch (e: any) { setError(e.message || 'Не удалось удалить ключ.'); }
+  }
+  const updateText = updateStatus?.message || 'Проверка ещё не запускалась в этой сессии.';
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="modal settings-modal">
-      <div className="modal-head"><div><div className="eyebrow">НАСТРОЙКИ</div><h2>Подключение модели</h2></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>
-      <p className="modal-desc">CodePilot не включает собственную нейросеть. Подключи облачный API — ключ хранится локально в защищённом хранилище Windows.</p>
-      <label className="field-label">Провайдер</label>
-      <select value={provider} onChange={e => handleProvider(e.target.value)} className="text-input">
-        <option>OpenRouter</option><option>OpenAI</option><option>Groq</option><option>Совместимый API</option>
-      </select>
-      <label className="field-label">Адрес API</label>
-      <input className="text-input" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" />
-      <label className="field-label">API-ключ {initial.hasApiKey && <span className="field-hint">Ключ уже сохранён; пустое поле оставит его без изменений</span>}</label>
-      <input className="text-input" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={initial.hasApiKey ? 'Сохранённый ключ' : 'Вставь API-ключ'} autoComplete="off" />
-      <label className="field-label">Модель</label>
-      <div className="model-row"><input className="text-input" value={model} onChange={e => setModel(e.target.value)} placeholder="Например: deepseek/..." list="available-models" /><datalist id="available-models">{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist><button className="secondary-btn" onClick={loadModels} disabled={!!busy}>{busy === 'models' ? <Loader2 className="spin" size={15}/> : <RefreshCw size={15}/>} Модели</button></div>
-      <div className="settings-actions"><button className="secondary-btn" onClick={test} disabled={!!busy || (!initial.hasApiKey && !apiKey)}>{busy === 'test' ? <Loader2 className="spin" size={15}/> : <Zap size={15}/>} Проверить</button><button className="primary-btn" onClick={save} disabled={!!busy || !model.trim() || (!initial.hasApiKey && !apiKey.trim())}>{busy === 'save' ? <Loader2 className="spin" size={15}/> : <Check size={16}/>} Сохранить</button></div>
-      {initial.hasApiKey && <button className="danger-link" onClick={clearKey}>Удалить сохранённый ключ</button>}
-      {note && <div className="notice success-notice"><CheckCircle2 size={15}/>{note}</div>}{error && <div className="notice error-notice"><AlertTriangle size={15}/>{error}</div>}
-      <div className="privacy-note"><ShieldCheck size={16}/><span>Ключ не попадает в интерфейсный JavaScript и шифруется через Electron safeStorage. Не вставляй ключ в чат с агентом.</span></div>
+    <div className="modal settings-modal settings-hub">
+      <div className="modal-head"><div><div className="eyebrow">ЦЕНТР УПРАВЛЕНИЯ</div><h2>Настройки CodePilot</h2></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>
+      <div className="settings-tabs">
+        <button className={tab === 'model' ? 'active' : ''} onClick={() => { setTab('model'); setError(''); setNote(''); }}><Zap size={14}/> Модель</button>
+        <button className={tab === 'agent' ? 'active' : ''} onClick={() => { setTab('agent'); setError(''); setNote(''); }}><Bot size={14}/> Агент</button>
+        <button className={tab === 'updates' ? 'active' : ''} onClick={() => { setTab('updates'); setError(''); setNote(''); }}><RefreshCw size={14}/> Обновления</button>
+        <button className={tab === 'about' ? 'active' : ''} onClick={() => { setTab('about'); setError(''); setNote(''); }}><Settings size={14}/> О приложении</button>
+      </div>
+      <div className="settings-content">
+      {tab === 'model' && <>
+        <p className="modal-desc">Выбери API-провайдера, укажи ключ и модель. Ключ хранится локально в защищённом хранилище Windows.</p>
+        <label className="field-label">Провайдер</label>
+        <select value={provider} onChange={e => handleProvider(e.target.value)} className="text-input"><option>OpenRouter</option><option>OpenAI</option><option>Groq</option><option>Совместимый API</option></select>
+        <label className="field-label">Адрес API</label><input className="text-input" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1"/>
+        <label className="field-label">API-ключ {initial.hasApiKey && <span className="field-hint">Пустое поле оставит сохранённый ключ без изменений</span>}</label>
+        <input className="text-input" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={initial.hasApiKey ? 'Ключ уже сохранён' : 'Вставь API-ключ'} autoComplete="off"/>
+        <label className="field-label">Модель</label>
+        <div className="model-row"><input className="text-input" value={model} onChange={e => setModel(e.target.value)} placeholder="Например: deepseek/..." list="available-models"/><datalist id="available-models">{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist><button className="secondary-btn" onClick={loadModels} disabled={!!busy}>{busy === 'models' ? <Loader2 className="spin" size={15}/> : <RefreshCw size={15}/>} Загрузить модели</button></div>
+        <div className="settings-actions"><button className="secondary-btn" onClick={test} disabled={!!busy || (!initial.hasApiKey && !apiKey.trim())}>{busy === 'test' ? <Loader2 className="spin" size={15}/> : <Zap size={15}/>} Проверить соединение</button><button className="primary-btn" onClick={save} disabled={!!busy || !model.trim() || (!initial.hasApiKey && !apiKey.trim())}>{busy === 'save' ? <Loader2 className="spin" size={15}/> : <Check size={16}/>} Сохранить</button></div>
+        {initial.hasApiKey && <button className="danger-link" onClick={clearKey}>Удалить сохранённый API-ключ</button>}
+      </>}
+      {tab === 'agent' && <>
+        <p className="modal-desc">Управляй качеством ответов и глубиной выполнения задач. Эти параметры не меняют подключённую модель.</p>
+        <label className="field-label">Стиль ответов</label>
+        <select className="text-input" value={agent.responseStyle} onChange={e => setAgent(v => ({ ...v, responseStyle: e.target.value as AgentSettings['responseStyle'] }))}><option value="concise">Краткий — только главное</option><option value="balanced">Сбалансированный</option><option value="detailed">Подробный — больше объяснений</option></select>
+        <label className="field-label">Максимум шагов агента: {agent.maxSteps}</label><input className="agent-range" type="range" min="5" max="50" value={agent.maxSteps} onChange={e => setAgent(v => ({ ...v, maxSteps: Number(e.target.value) }))}/>
+        <div className="field-hint">Больше шагов полезно для крупных задач, но увеличивает расход API.</div>
+        <label className="agent-check"><input type="checkbox" checked={agent.autonomousByDefault} onChange={e => setAgent(v => ({ ...v, autonomousByDefault: e.target.checked }))}/> Включать автономный режим при запуске</label>
+        <label className="field-label">Пользовательские инструкции</label><textarea className="text-input agent-instructions" value={agent.customInstructions} onChange={e => setAgent(v => ({ ...v, customInstructions: e.target.value }))} placeholder="Например: сначала изучай проект, затем составляй план, вноси точечные изменения и запускай тесты…"/>
+        <div className="settings-actions"><button className="primary-btn" onClick={saveAgent} disabled={!!busy}>{busy === 'agent' ? <Loader2 className="spin" size={15}/> : <Check size={15}/>} Сохранить настройки агента</button></div>
+      </>}
+      {tab === 'updates' && <>
+        <p className="modal-desc">CodePilot автоматически проверяет GitHub при запуске и затем периодически. Здесь можно запустить проверку вручную и установить подготовленное обновление.</p>
+        <div className="settings-info-card"><span className="field-hint">УСТАНОВЛЕННАЯ ВЕРСИЯ</span><strong>v{version}</strong><span className="settings-status-text">{updateText}</span></div>
+        {updateStatus?.state === 'downloading' && <div className="update-progress"><div style={{width: `${updateStatus.percent || 0}%`}}/></div>}
+        <div className="settings-actions"><button className="secondary-btn" onClick={() => window.codepilot.checkUpdates()} disabled={updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'}><RefreshCw size={15} className={updateStatus?.state === 'checking' ? 'spin' : ''}/> Проверить сейчас</button>{updateStatus?.state === 'downloaded' && <button className="primary-btn" onClick={() => window.codepilot.installUpdate()}><Check size={15}/> Установить v{updateStatus.version}</button>}</div>
+        {updateStatus?.state === 'error' && <div className="notice error-notice"><AlertTriangle size={15}/>{updateStatus.message}</div>}
+        {updateStatus?.state === 'current' && <div className="notice success-notice"><CheckCircle2 size={15}/>Установлена последняя версия.</div>}
+      </>}
+      {tab === 'about' && <>
+        <p className="modal-desc">Информация о приложении и текущем подключении.</p>
+        <div className="settings-info-card"><span className="field-hint">CODEPILOT DESKTOP</span><strong>Версия {version}</strong><span className="settings-status-text">Настольный AI-агент для работы с кодом и файлами.</span></div>
+        <div className="settings-info-card"><span className="field-hint">ПОДКЛЮЧЕНИЕ</span><strong>{initial.hasApiKey && initial.model ? initial.provider : 'Не настроено'}</strong><span className="settings-status-text">{initial.model || 'Выбери провайдера и модель во вкладке «Модель».'}</span></div>
+        <div className="privacy-note"><ShieldCheck size={16}/><span>API-ключ хранится в защищённом хранилище Windows. Не отправляй ключ в чат и не добавляй его в инструкции агенту.</span></div>
+      </>}
+      {note && <div className="notice success-notice"><CheckCircle2 size={15}/>{note}</div>}
+      {error && <div className="notice error-notice"><AlertTriangle size={15}/>{error}</div>}
+      </div>
     </div>
   </div>;
 }
-
 function ApprovalModal({ request, onDecision }: { request: ApprovalRequest; onDecision: (approved: boolean) => void }) {
   const isWrite = request.kind === 'write';
   return <div className="modal-backdrop approval-backdrop"><div className="modal approval-modal">
@@ -269,7 +309,7 @@ export default function App() {
         <div className="composer-wrap">{attachments.length > 0 && <div className="attachment-strip">{attachments.map((file, index) => <div className="attachment-chip" key={file.name + index}>{file.kind === 'image' && file.dataUrl ? <img src={file.dataUrl} alt=""/> : <File size={14}/>}<span title={file.name}>{file.name}</span><button onClick={() => setAttachments(current => current.filter((_, itemIndex) => itemIndex !== index))} disabled={working} title="Убрать файл"><X size={12}/></button></div>)}</div>}<div className="composer"><textarea value={input} onChange={e => setInput(e.target.value)} placeholder={'Задай вопрос или опиши задачу…'} disabled={working} rows={3} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}/><div className="composer-bottom"><div className="composer-hints"><button className="attach-btn" onClick={addAttachments} disabled={working} title="Прикрепить файлы"><Paperclip size={14}/> Прикрепить</button><span>·</span><span><Command size={11}/> Enter</span><span>·</span><span>Shift + Enter — новая строка</span></div><button className="send-btn" onClick={sendMessage} disabled={(!input.trim() && !attachments.length) || working} title="Отправить задачу">{working ? <Loader2 className="spin" size={16}/> : <ArrowUp size={17}/>}</button></div></div><div className="composer-foot"><span><span className="secure-mini-dot"/> {fullAccess ? 'Доступ к Windows разрешён; опасные операции — с подтверждением' : autonomous ? 'Файлы — автоматически; опасные команды — с подтверждением' : 'Изменения и команды требуют разрешения'}</span><span>{status}</span></div></div>
       </section>
     </div>
-    {showSettings && <SettingsModal initial={settings} onClose={() => setShowSettings(false)} onSaved={setSettings}/>}
+    {showSettings && <SettingsModal initial={settings} agentInitial={agentSettings} version={appVersion} updateStatus={updateStatus} onClose={() => setShowSettings(false)} onSaved={setSettings} onAgentSaved={value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }}/>}
     {showAgentSettings && <AgentSettingsModal initial={agentSettings} onClose={() => setShowAgentSettings(false)} onSaved={setAgentSettings}/>}
     {approval && <ApprovalModal request={approval} onDecision={decideApproval}/>}
   </div>;
