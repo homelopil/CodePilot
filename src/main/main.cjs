@@ -292,17 +292,18 @@ function describeEndpoint(endpoint) {
 }
 
 function extractProviderError(data, raw) {
-  const candidates = [
-    data?.error?.message,
-    data?.error?.status,
-    data?.message,
-    data?.detail,
-  ];
+  const providerError = data?.error;
+  if (providerError && typeof providerError === 'object') {
+    const message = typeof providerError.message === 'string' ? providerError.message.trim() : '';
+    const type = typeof providerError.type === 'string' ? providerError.type.trim() : '';
+    const code = typeof providerError.code === 'string' ? providerError.code.trim() : '';
+    const details = [message, type && `тип: ${type}`, code && `код: ${code}`].filter(Boolean);
+    if (details.length) return details.join(' | ').slice(0, 1800);
+    try { return JSON.stringify(providerError).slice(0, 1800); } catch { /* use raw body */ }
+  }
+  const candidates = [data?.message, data?.detail, providerError?.status];
   const value = candidates.find(item => typeof item === 'string' && item.trim());
   if (value) return value.trim().slice(0, 1800);
-  if (data?.error && typeof data.error === 'object') {
-    try { return JSON.stringify(data.error).slice(0, 1800); } catch { /* use raw body */ }
-  }
   return String(raw || 'Сервер не вернул описание ошибки.').trim().slice(0, 1800);
 }
 
