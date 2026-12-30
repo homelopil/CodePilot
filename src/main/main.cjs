@@ -378,9 +378,25 @@ async function runAgent(userMessages, options = {}, attachments = []) {
 
 
 
+const startupProcessStartedAt = process.hrtime.bigint();
+function logStartupStage(stage) {
+  const elapsedMs = Number(process.hrtime.bigint() - startupProcessStartedAt) / 1e6;
+  const line = `[${new Date().toISOString()}] ${stage}; elapsed=${elapsedMs.toFixed(1)}ms\n`;
+  console.info('[startup]', line.trim());
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdir(logDir, { recursive: true })
+      .then(() => fs.appendFile(path.join(logDir, 'startup.log'), line, 'utf8'))
+      .catch(error => console.warn('[startup] Could not write startup log:', error.message));
+  } catch (error) {
+    console.warn('[startup] Could not initialize startup log:', error.message);
+  }
+}
+
 let startupReady = Promise.resolve();
 
 app.whenReady().then(() => {
+  logStartupStage('electron-ready');
   updaterLogPath = path.join(app.getPath('userData'), 'logs', 'updater.log');
   updaterController = createUpdaterController({
     app,
@@ -397,12 +413,15 @@ app.whenReady().then(() => {
   // must not delay the first paint of the application.
   workspaceRoot = path.join(app.getPath('documents'), 'CodePilot Workspace');
   createWindow();
+  logStartupStage('window-created');
+  mainWindow.webContents.once('did-finish-load', () => logStartupStage('renderer-loaded'));
 
   // Load disk-backed state in the background. IPC handlers that depend on it
   // await this promise, so the renderer can appear without racing settings.
   startupReady = (async () => {
     await fs.mkdir(workspaceRoot, { recursive: true });
     await loadSettings();
+    logStartupStage('settings-loaded');
   })();
 
   startupReady.catch(error => {
