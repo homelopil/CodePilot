@@ -49,6 +49,9 @@ function createWindow() {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  mainWindow.once('ready-to-show', () => logStartupStage('window-ready-to-show'));
+  mainWindow.on('show', () => logStartupStage('window-shown'));
+  mainWindow.webContents.on('dom-ready', () => logStartupStage('dom-ready'));
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const allowed = devUrl ? url.startsWith(devUrl) : url.startsWith('file://');
@@ -539,6 +542,9 @@ ipcMain.handle('attachments:pick', async () => {
   return attachments;
 });
 ipcMain.handle('agent:run', async (_event, messages, options, attachments) => runAgent(messages, options || {}, attachments || []));
+ipcMain.on('startup:mark', (_event, stage) => {
+  if (typeof stage === 'string' && /^[a-z0-9-]{1,48}$/.test(stage)) logStartupStage(stage);
+});
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('updates:check', async () => {
   if (!updaterController) return { ok: false, message: 'Модуль обновления ещё не инициализирован.' };
