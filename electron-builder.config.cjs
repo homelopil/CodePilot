@@ -25,6 +25,7 @@ module.exports = {
     perMachine: false,
     allowElevation: false,
     allowToChangeInstallationDirectory: false,
+    installerDebugLogging: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     artifactName: 'CodePilot-Setup-${version}.${ext}',
