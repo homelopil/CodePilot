@@ -514,26 +514,45 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       '-LogPath', logPath,
       '-ReadyPath', readyPath,
     ], { detached: true, stdio: 'ignore', windowsHide: true });
+    let spawned = false;
     let settled = false;
-    const timeout = setTimeout(() => {
+    const timeout = setTimeout(async () => {
       if (settled) return;
       settled = true;
-      reject(new Error('Windows не подтвердил запуск PowerShell за 20 секунд. Лог: ' + logPath));
-    }, 20000);
+      const log = await fs.readFile(logPath, 'utf8').catch(() => '');
+      reject(new Error('Обновлятор не подтвердил запуск установочного сценария за 30 секунд. ' + (log.trim().slice(-1200) || 'Лог пуст.') + ' Лог: ' + logPath));
+    }, 30000);
     child.once('error', error => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      fs.appendFile(logPath, '[CodePilot] PowerShell spawn error: ' + (error.stack || error.message || String(error)) + '\\n').catch(() => undefined);
+      fs.appendFile(logPath, '[CodePilot] PowerShell spawn error: ' + (error.stack || error.message || String(error)) + '\n').catch(() => undefined);
       reject(error);
     });
     child.once('spawn', () => {
+      spawned = true;
+      child.unref();
+    });
+    const waitForReady = async () => {
+      while (!settled) {
+        if (spawned) {
+          try {
+            await fs.access(readyPath);
+            settled = true;
+            clearTimeout(timeout);
+            fs.appendFile(logPath, '[CodePilot] Updater script confirmed ready.\n').catch(() => undefined);
+            resolve();
+            return;
+          } catch { /* PowerShell is starting the script; keep the app open. */ }
+        }
+        await new Promise(r => setTimeout(r, 250));
+      }
+    };
+    waitForReady().catch(error => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      fs.appendFile(logPath, '[CodePilot] PowerShell process created. PID=' + child.pid + '\\n').catch(() => undefined);
-      child.unref();
-      resolve();
+      reject(error);
     });
   });
 }
