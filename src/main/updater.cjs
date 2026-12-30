@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 
 function formatLogValue(value) {
@@ -52,6 +53,7 @@ function createUpdaterController(options) {
     startupDelayMs = 1000,
     platform = process.platform,
     timers = globalThis,
+    timingFilePath,
   } = options || {};
 
   if (!app || !autoUpdater) throw new TypeError('createUpdaterController requires app and autoUpdater.');
@@ -65,6 +67,9 @@ function createUpdaterController(options) {
   let latestVersion = '';
   let startupTimer = null;
   let intervalTimer = null;
+  const installMarkerPath = timingFilePath || (typeof app.getPath === 'function'
+    ? path.join(app.getPath('userData'), 'logs', 'install-timing.json')
+    : null);
   const isSupported = () => Boolean(app.isPackaged && platform === 'win32');
 
   function publish(state, message, extra = {}) {
@@ -92,6 +97,20 @@ function createUpdaterController(options) {
     if (initialized) return isSupported();
     initialized = true;
     if (!isSupported()) return false;
+
+    if (installMarkerPath) {
+      try {
+        if (fsSync.existsSync(installMarkerPath)) {
+          const marker = JSON.parse(fsSync.readFileSync(installMarkerPath, 'utf8'));
+          fsSync.unlinkSync(installMarkerPath);
+          const elapsedMs = Math.max(0, Date.now() - Number(marker.requestedAt || Date.now()));
+          logger.info('Update restart completed; from:', marker.fromVersion || 'unknown',
+            'to:', app.getVersion(), 'totalMs:', elapsedMs, 'installerTarget:', marker.toVersion || 'unknown');
+        }
+      } catch (error) {
+        try { logger.warn('Could not read previous update timing marker:', error); } catch {}
+      }
+    }
 
     // Download in the background. Install silently on normal app exit, like Spotify.
     // The user can still choose the explicit restart button to apply it immediately.
@@ -196,6 +215,23 @@ function createUpdaterController(options) {
     if (!updateDownloaded) return { ok: false, message: 'Обновление ещё не скачано и не проверено.' };
 
     installing = true;
+    const installRequestedAt = Date.now();
+    if (installMarkerPath) {
+      try {
+        fsSync.mkdirSync(path.dirname(installMarkerPath), { recursive: true });
+        fsSync.writeFileSync(installMarkerPath, JSON.stringify({
+          requestedAt: installRequestedAt,
+          fromVersion: app.getVersion(),
+          toVersion: latestVersion,
+          pid: process.pid,
+        }), 'utf8');
+      } catch (error) {
+        installing = false;
+        try { logger.error('Could not persist update timing marker:', error); } catch {}
+        return { ok: false, message: 'Не удалось сохранить журнал установки обновления.' };
+      }
+    }
+    try { logger.info('Install requested; from:', app.getVersion(), 'to:', latestVersion || 'unknown'); } catch {}
     publish('installing',
       'Установка CodePilot ' + (latestVersion || '') + ' запускается. Приложение перезапустится автоматически.',
       latestVersion ? { version: latestVersion } : {});
@@ -204,6 +240,9 @@ function createUpdaterController(options) {
       autoUpdater.quitAndInstall(true, true);
       return { ok: true, message: 'Установщик запущен.' };
     } catch (error) {
+      if (installMarkerPath) {
+        try { fsSync.unlinkSync(installMarkerPath); } catch {}
+      }
       return reportError(error);
     }
   }
