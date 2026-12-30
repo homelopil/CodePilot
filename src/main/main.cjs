@@ -502,17 +502,31 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   await fs.rm(readyPath, { force: true }).catch(() => undefined);
   await fs.writeFile(scriptPath, updaterPowerShellSource(), 'utf8');
   await fs.writeFile(logPath, `[${new Date().toISOString()}] Launch requested for CodePilot ${version}.\\n`, { flag: 'a' });
-  const powershellPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershellPath = path.join(process.env.SystemRoot || 'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const quotePowerShell = value => "'" + String(value).replace(/'/g, "''") + "'";
+  const launcherCommand = [
+    "$ErrorActionPreference = 'Stop'",
+    "try {",
+    "  New-Item -ItemType Directory -Force -Path " + quotePowerShell(path.dirname(logPath)) + " | Out-Null",
+    "  Add-Content -LiteralPath " + quotePowerShell(logPath) + " -Value ('[' + (Get-Date -Format o) + '] PowerShell launcher entered.') -Encoding UTF8",
+    "  Set-Content -LiteralPath " + quotePowerShell(readyPath) + " -Value 'launcher-started' -Encoding ASCII",
+    "  & " + quotePowerShell(scriptPath) +
+      " -InstallerPath " + quotePowerShell(installerPath) +
+      " -InstallDirectory " + quotePowerShell(installDirectory) +
+      " -ParentProcessId " + quotePowerShell(String(process.pid)) +
+      " -ExecutablePath " + quotePowerShell(app.getPath('exe')) +
+      " -LogPath " + quotePowerShell(logPath) +
+      " -ReadyPath " + quotePowerShell(readyPath),
+    "} catch {",
+    "  Add-Content -LiteralPath " + quotePowerShell(logPath) + " -Value ('[' + (Get-Date -Format o) + '] LAUNCHER ERROR: ' + $_.Exception.ToString()) -Encoding UTF8",
+    "  exit 1",
+    "}",
+  ].join('; ');
+  const encodedCommand = Buffer.from(launcherCommand, 'utf16le').toString('base64');
   await new Promise((resolve, reject) => {
     const child = spawn(powershellPath, [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-      '-File', scriptPath,
-      '-InstallerPath', installerPath,
-      '-InstallDirectory', installDirectory,
-      '-ParentProcessId', String(process.pid),
-      '-ExecutablePath', app.getPath('exe'),
-      '-LogPath', logPath,
-      '-ReadyPath', readyPath,
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-EncodedCommand', encodedCommand,
     ], { detached: true, stdio: 'ignore', windowsHide: true });
     let spawned = false;
     let settled = false;
@@ -520,7 +534,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       if (settled) return;
       settled = true;
       const log = await fs.readFile(logPath, 'utf8').catch(() => '');
-      reject(new Error('Обновлятор не подтвердил запуск установочного сценария за 30 секунд. ' + (log.trim().slice(-1200) || 'Лог пуст.') + ' Лог: ' + logPath));
+      reject(new Error('PowerShell не подтвердил выполнение команды запуска за 30 секунд. ' + (log.trim().slice(-1600) || 'Лог пуст.') + ' Лог: ' + logPath));
     }, 30000);
     child.once('error', error => {
       if (settled) return;
@@ -533,6 +547,14 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       spawned = true;
       child.unref();
     });
+    child.once('exit', async (code, signal) => {
+      if (settled) return;
+      try { await fs.access(readyPath); return; } catch { /* launcher never reached its readiness marker */ }
+      settled = true;
+      clearTimeout(timeout);
+      const log = await fs.readFile(logPath, 'utf8').catch(() => '');
+      reject(new Error('PowerShell завершился до запуска сценария (код ' + code + ', сигнал ' + signal + '). ' + (log.trim().slice(-1600) || 'Лог пуст.') + ' Лог: ' + logPath));
+    });
     const waitForReady = async () => {
       while (!settled) {
         if (spawned) {
@@ -540,10 +562,10 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
             await fs.access(readyPath);
             settled = true;
             clearTimeout(timeout);
-            fs.appendFile(logPath, '[CodePilot] Updater script confirmed ready.\n').catch(() => undefined);
+            fs.appendFile(logPath, '[CodePilot] PowerShell launcher confirmed ready.\n').catch(() => undefined);
             resolve();
             return;
-          } catch { /* PowerShell is starting the script; keep the app open. */ }
+          } catch { /* PowerShell is starting the encoded launcher command. */ }
         }
         await new Promise(r => setTimeout(r, 250));
       }
@@ -554,8 +576,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       clearTimeout(timeout);
       reject(error);
     });
-  });
-}
+  });}
 async function checkGithubUpdate() {
   if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updateInstalling) return;
   updateCheckInFlight = true;
