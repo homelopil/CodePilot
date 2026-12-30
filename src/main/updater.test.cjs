@@ -20,16 +20,16 @@ function createHarness(overrides = {}) {
   const controller = createUpdaterController({
     app, autoUpdater, send: event => events.push(event), logger,
     platform: overrides.platform || 'win32',
-    checkIntervalHours: 6, startupDelayMs: 8000,
+    checkIntervalHours: 1, startupDelayMs: 3000,
   });
   controller.initialize();
   return { app, autoUpdater, controller, events };
 }
 
-test('updater configures silent NSIS updates and disables install-on-quit', () => {
+test('updater silently downloads and installs on normal app quit', () => {
   const { autoUpdater } = createHarness();
   assert.equal(autoUpdater.autoDownload, true);
-  assert.equal(autoUpdater.autoInstallOnAppQuit, false);
+  assert.equal(autoUpdater.autoInstallOnAppQuit, true);
   assert.equal(typeof autoUpdater.crossOriginHeaders, 'function');
 });
 
@@ -79,6 +79,7 @@ test('updater events publish available, progress and downloaded states', () => {
   assert.deepEqual(events.map(event => event.state), ['available', 'downloading', 'downloaded']);
   assert.equal(events[1].percent, 48);
   assert.equal(events[2].version, '0.4.1');
+  assert.match(events[2].message, /автоматически при закрытии/);
 });
 
 test('unpackaged builds never call the update feed', async () => {
