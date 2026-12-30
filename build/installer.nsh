@@ -1,14 +1,15 @@
 ; During an in-app update, electron-updater starts NSIS from the running app.
 ; Wait for that exact parent process to exit instead of querying all processes
-; through PowerShell/WMI. Manual installs and uninstalls keep the default check.
+; through PowerShell/WMI. Manual installs and uninstalls fail safely if the app
+; is still open; they never invoke electron-builder's default WMI-based macro.
 
 !include "LogicLib.nsh"
 
 !macro customCheckAppRunning
+  Push $0
+  Push $1
+  Push $2
   ${If} ${isUpdated}
-    Push $0
-    Push $1
-    Push $2
     ReadEnvStr $0 "CODEPILOT_UPDATE_PARENT_PID"
     ${If} $0 != ""
       System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $0) p.r1'
@@ -23,18 +24,26 @@
       ${Else}
         System::Call 'kernel32::GetLastError() i.r2'
         ${If} $2 != 87
-          ; If the PID cannot be checked for a reason other than it already
-          ; exiting, retain electron-builder's normal safety check.
-          !insertmacro _CHECK_APP_RUNNING
+          Abort "Could not confirm that CodePilot closed. The update was stopped safely."
         ${EndIf}
       ${EndIf}
     ${Else}
-      !insertmacro _CHECK_APP_RUNNING
+      nsProcess::FindProcess "${APP_EXECUTABLE_FILENAME}" $2
+      ${If} $2 == 0
+        Abort "CodePilot is still running. Close it and try again."
+      ${ElseIf} $2 != 603
+        Abort "Could not check whether CodePilot is running. The update was stopped safely."
+      ${EndIf}
     ${EndIf}
-    Pop $2
-    Pop $1
-    Pop $0
   ${Else}
-    !insertmacro _CHECK_APP_RUNNING
+    nsProcess::FindProcess "${APP_EXECUTABLE_FILENAME}" $2
+    ${If} $2 == 0
+      Abort "CodePilot is still running. Close it and try again."
+    ${ElseIf} $2 != 603
+      Abort "Could not check whether CodePilot is running. The operation was stopped safely."
+    ${EndIf}
   ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
 !macroend
