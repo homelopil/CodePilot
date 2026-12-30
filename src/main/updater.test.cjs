@@ -96,6 +96,20 @@ test('updater silently downloads and installs on normal app quit', () => {
   assert.equal(typeof autoUpdater.crossOriginHeaders, 'function');
 });
 
+test('passes the current app PID to the NSIS update handoff', () => {
+  const key = 'CODEPILOT_UPDATE_PARENT_PID';
+  const previous = process.env[key];
+  try {
+    delete process.env[key];
+    const { autoUpdater } = createHarness();
+    autoUpdater.emit('update-downloaded', { version: '0.4.15' });
+    assert.equal(process.env[key], String(process.pid));
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
 test('install is refused until electron-updater emits update-downloaded', () => {
   const { autoUpdater, controller } = createHarness();
   assert.equal(controller.installUpdate().ok, false);
