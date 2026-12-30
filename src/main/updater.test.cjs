@@ -96,10 +96,12 @@ test('updater silently downloads and installs on normal app quit', () => {
   assert.equal(typeof autoUpdater.crossOriginHeaders, 'function');
 });
 
-test('NSIS app check avoids the unavailable default process-info macro', () => {
+test('NSIS app check uses Windows APIs without optional NSIS plugins', () => {
   const installerMacro = fs.readFileSync(path.join(__dirname, '../../build/installer.nsh'), 'utf8');
-  assert.match(installerMacro, /nsProcess::FindProcess/);
+  assert.match(installerMacro, /CreateToolhelp32Snapshot/);
+  assert.match(installerMacro, /Process32FirstW/);
   assert.match(installerMacro, /WaitForSingleObject/);
+  assert.doesNotMatch(installerMacro, /nsProcess::/);
   assert.doesNotMatch(installerMacro, /_CHECK_APP_RUNNING/);
 });
 
