@@ -3,12 +3,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const EventEmitter = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createUpdaterController } = require('./updater.cjs');
 
 function createHarness(overrides = {}) {
   const app = new EventEmitter();
   app.isPackaged = overrides.isPackaged ?? true;
-  app.getVersion = () => '0.4.0';
+  app.getVersion = () => overrides.version || '0.4.0';
 
   const autoUpdater = new EventEmitter();
   autoUpdater.checkForUpdates = overrides.checkForUpdates || (async () => ({ isUpdateAvailable: true }));
@@ -16,7 +19,7 @@ function createHarness(overrides = {}) {
   autoUpdater.quitAndInstall = (...args) => autoUpdater.quitAndInstallCalls.push(args);
 
   const events = [];
-  const logger = { info() {}, warn() {}, error() {}, debug() {} };
+  const logger = overrides.logger || { info() {}, warn() {}, error() {}, debug() {} };
   const controller = createUpdaterController({
     app, autoUpdater, send: event => events.push(event), logger,
     platform: overrides.platform || 'win32',
@@ -24,6 +27,7 @@ function createHarness(overrides = {}) {
     checkIntervalMinutes: overrides.checkIntervalMinutes,
     startupDelayMs: overrides.startupDelayMs ?? 3000,
     timers: overrides.timers,
+    timingFilePath: overrides.timingFilePath,
   });
   controller.initialize();
   return { app, autoUpdater, controller, events };
@@ -139,6 +143,29 @@ test('updater events publish available, progress and downloaded states', () => {
   assert.equal(events[1].percent, 48);
   assert.equal(events[2].version, '0.4.1');
   assert.match(events[2].message, /автоматически при закрытии/);
+});
+
+
+test('records the full update restart time across the installer handoff', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codepilot-update-timing-'));
+  const timingFilePath = path.join(directory, 'install-timing.json');
+  const log = [];
+  const logger = {
+    info: (...values) => log.push(values.join(' ')),
+    warn() {}, error() {}, debug() {},
+  };
+  try {
+    const previous = createHarness({ version: '0.4.11', timingFilePath });
+    previous.autoUpdater.emit('update-downloaded', { version: '0.4.12' });
+    assert.equal(previous.controller.installUpdate().ok, true);
+    assert.equal(fs.existsSync(timingFilePath), true);
+
+    createHarness({ version: '0.4.12', timingFilePath, logger });
+    assert.equal(fs.existsSync(timingFilePath), false);
+    assert.ok(log.some(line => line.includes('Update restart completed') && line.includes('totalMs:')));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('unpackaged builds never call the update feed', async () => {
