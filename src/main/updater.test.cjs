@@ -20,16 +20,75 @@ function createHarness(overrides = {}) {
   const controller = createUpdaterController({
     app, autoUpdater, send: event => events.push(event), logger,
     platform: overrides.platform || 'win32',
-    checkIntervalHours: 1, startupDelayMs: 3000,
+    checkIntervalHours: overrides.checkIntervalHours ?? 1,
+    checkIntervalMinutes: overrides.checkIntervalMinutes,
+    startupDelayMs: overrides.startupDelayMs ?? 3000,
+    timers: overrides.timers,
   });
   controller.initialize();
   return { app, autoUpdater, controller, events };
 }
 
+
+function createFakeTimers() {
+  const timeouts = [];
+  const intervals = [];
+  return {
+    timeouts,
+    intervals,
+    setTimeout(callback, delay) {
+      const timer = { callback, delay, cleared: false, unref() {} };
+      timeouts.push(timer);
+      return timer;
+    },
+    clearTimeout(timer) { timer.cleared = true; },
+    setInterval(callback, delay) {
+      const timer = { callback, delay, cleared: false, unref() {} };
+      intervals.push(timer);
+      return timer;
+    },
+    clearInterval(timer) { timer.cleared = true; },
+  };
+}
+
+test('checks shortly after startup and polls for new releases every five minutes', async () => {
+  const timers = createFakeTimers();
+  let checkCount = 0;
+  const { controller } = createHarness({
+    timers,
+    startupDelayMs: 750,
+    checkIntervalMinutes: 5,
+    checkForUpdates: async () => {
+      checkCount += 1;
+      return { isUpdateAvailable: false };
+    },
+  });
+
+  assert.equal(controller.start(), true);
+  assert.equal(controller.start(), true);
+  assert.equal(timers.timeouts.length, 1);
+  assert.equal(timers.timeouts[0].delay, 750);
+  assert.equal(timers.intervals.length, 1);
+  assert.equal(timers.intervals[0].delay, 5 * 60 * 1000);
+
+  timers.timeouts[0].callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checkCount, 1);
+
+  timers.intervals[0].callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(checkCount, 2);
+
+  controller.stop();
+  assert.equal(timers.timeouts[0].cleared, true);
+  assert.equal(timers.intervals[0].cleared, true);
+});
+
 test('updater silently downloads and installs on normal app quit', () => {
   const { autoUpdater } = createHarness();
   assert.equal(autoUpdater.autoDownload, true);
   assert.equal(autoUpdater.autoInstallOnAppQuit, true);
+  assert.equal(autoUpdater.disableDifferentialDownload, false);
   assert.equal(typeof autoUpdater.crossOriginHeaders, 'function');
 });
 

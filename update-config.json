@@ -1,4 +1,4 @@
 {
-  "checkIntervalHours": 1,
-  "startupDelayMs": 3000
+  "checkIntervalMinutes": 5,
+  "startupDelayMs": 750
 }

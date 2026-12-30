@@ -385,7 +385,7 @@ app.whenReady().then(async () => {
     autoUpdater,
     send: payload => send('update', payload),
     logger: createUpdaterLogger(updaterLogPath),
-    checkIntervalHours: updateConfig.checkIntervalHours,
+    checkIntervalMinutes: updateConfig.checkIntervalMinutes,
     startupDelayMs: updateConfig.startupDelayMs,
     platform: process.platform,
   });

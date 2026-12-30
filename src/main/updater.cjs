@@ -48,7 +48,8 @@ function createUpdaterController(options) {
     send = () => undefined,
     logger = console,
     checkIntervalHours = 1,
-    startupDelayMs = 3000,
+    checkIntervalMinutes,
+    startupDelayMs = 1000,
     platform = process.platform,
     timers = globalThis,
   } = options || {};
@@ -98,6 +99,8 @@ function createUpdaterController(options) {
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = false;
     autoUpdater.allowDowngrade = false;
+    // Keep electron-updater's blockmap-based differential downloads enabled.
+    autoUpdater.disableDifferentialDownload = false;
     autoUpdater.crossOriginHeaders = () => [];
     autoUpdater.logger = logger;
 
@@ -209,13 +212,16 @@ function createUpdaterController(options) {
     if (!isSupported()) return false;
     if (!initialize() || started) return started;
     started = true;
-    const delay = Math.max(1000, Number(startupDelayMs) || 3000);
-    const intervalHours = Math.max(1, Number(checkIntervalHours) || 1);
+    const delay = Math.max(250, Number(startupDelayMs) || 1000);
+    const configuredMinutes = Number(checkIntervalMinutes);
+    const intervalMinutes = Number.isFinite(configuredMinutes) && configuredMinutes > 0
+      ? Math.max(1, configuredMinutes)
+      : Math.max(1, Number(checkIntervalHours) || 1) * 60;
     startupTimer = timers.setTimeout(() => { void checkForUpdates(); }, delay);
-    intervalTimer = timers.setInterval(() => { void checkForUpdates(); }, intervalHours * 60 * 60 * 1000);
+    intervalTimer = timers.setInterval(() => { void checkForUpdates(); }, intervalMinutes * 60 * 1000);
     if (startupTimer && typeof startupTimer.unref === 'function') startupTimer.unref();
     if (intervalTimer && typeof intervalTimer.unref === 'function') intervalTimer.unref();
-    try { logger.info('Automatic checks scheduled. Startup delay:', delay, 'ms; interval:', intervalHours, 'hours.'); } catch {}
+    try { logger.info('Automatic checks scheduled. Startup delay:', delay, 'ms; interval:', intervalMinutes, 'minutes.'); } catch {}
     return true;
   }
 
