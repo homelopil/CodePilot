@@ -14,6 +14,36 @@ const providerClient = require('./providers/provider-client.cjs');
 // and avoids relying on Node/undici's separate HTTP transport.
 const providerFetch = (...args) => net.fetch(...args);
 
+// GitHub updater: prefer Chromium networking (system proxy support), then fall back
+// to Node's fetch when Chromium cannot establish the connection.
+async function fetchUpdateResource(url, options = {}) {
+  const headers = {
+    ...(options.headers || {}),
+    'Cache-Control': 'no-cache',
+    Pragma: 'no-cache',
+  };
+  const requestOptions = { ...options, headers, cache: 'no-store' };
+  let chromiumError = null;
+  try {
+    const response = await net.fetch(url, requestOptions);
+    if (response.status < 500) return response;
+    chromiumError = new Error('Chromium HTTP ' + response.status);
+  } catch (error) {
+    chromiumError = error;
+  }
+
+  try {
+    const response = await globalThis.fetch(url, requestOptions);
+    if (response.status < 500) return response;
+    const body = await response.clone().text().catch(() => '');
+    throw new Error('Node HTTP ' + response.status + (body ? ': ' + body.slice(0, 500) : ''));
+  } catch (nodeError) {
+    const chromiumMessage = chromiumError?.message || String(chromiumError || 'unknown');
+    const nodeMessage = nodeError?.message || String(nodeError);
+    throw new Error('Не удалось связаться с GitHub. Electron: ' + chromiumMessage + '. Резервный запрос: ' + nodeMessage);
+  }
+}
+
 let mainWindow;
 let projectRoot = null;
 let workspaceRoot = null;
@@ -509,13 +539,24 @@ async function checkGithubUpdate() {
   try {
     send('update', { state: 'checking', message: 'Проверяем обновления на GitHub…' });
     const releaseUrl = 'https://api.github.com/repos/' + UPDATE_REPOSITORY + '/releases/latest';
-    const releaseResponse = await providerFetch(releaseUrl, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CodePilot-Updater' },
+    const releaseResponse = await fetchUpdateResource(releaseUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'CodePilot-Updater',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
       signal: AbortSignal.timeout(30000),
     });
     if (!releaseResponse.ok) {
-      if (releaseResponse.status === 404) throw new Error('Пока нет опубликованных релизов CodePilot.');
-      throw new Error('GitHub вернул HTTP ' + releaseResponse.status + ' при проверке обновлений.');
+      const errorBody = await releaseResponse.text().catch(() => '');
+      let apiMessage = '';
+      try { apiMessage = JSON.parse(errorBody).message || ''; } catch { apiMessage = errorBody.slice(0, 300); }
+      if (releaseResponse.status === 404) throw new Error('GitHub API вернул 404: репозиторий или опубликованный релиз не найден. ' + apiMessage);
+      if (releaseResponse.status === 403) {
+        const remaining = releaseResponse.headers.get('x-ratelimit-remaining');
+        throw new Error('GitHub API вернул 403.' + (remaining === '0' ? ' Лимит запросов исчерпан.' : '') + (apiMessage ? ' ' + apiMessage : ''));
+      }
+      throw new Error('GitHub API вернул HTTP ' + releaseResponse.status + (apiMessage ? ': ' + apiMessage : '') + '.');
     }
 
     const release = await releaseResponse.json();
@@ -544,7 +585,7 @@ async function checkGithubUpdate() {
     }
 
     send('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
-    const downloadResponse = await providerFetch(asset.browser_download_url, {
+    const downloadResponse = await fetchUpdateResource(asset.browser_download_url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(10 * 60 * 1000),
     });
