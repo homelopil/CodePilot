@@ -22,13 +22,19 @@ async function fetchUpdateResource(url, options = {}) {
     'Cache-Control': 'no-cache',
     Pragma: 'no-cache',
   };
-  const requestOptions = { ...options, headers, cache: 'no-store' };
+  const { timeoutMs = 30000, ...fetchOptions } = options;
+  const makeRequestOptions = () => ({
+    ...fetchOptions,
+    headers,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   const failures = [];
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await net.fetch(url, requestOptions);
+      const response = await net.fetch(url, makeRequestOptions());
       if (response.status < 500) return response;
       const body = await response.clone().text().catch(() => '');
       failures.push('Electron HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
@@ -40,7 +46,7 @@ async function fetchUpdateResource(url, options = {}) {
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await globalThis.fetch(url, requestOptions);
+      const response = await globalThis.fetch(url, makeRequestOptions());
       if (response.status < 500) return response;
       const body = await response.clone().text().catch(() => '');
       failures.push('Node HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
@@ -590,14 +596,8 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       spawned = true;
       child.unref();
     });
-    child.once('exit', async (code, signal) => {
-      if (settled) return;
-      try { await fs.access(readyPath); return; } catch { /* batch script never reached its readiness marker */ }
-      settled = true;
-      clearTimeout(timeout);
-      const log = await fs.readFile(logPath, 'utf8').catch(() => '');
-      reject(new Error('CMD завершился до запуска сценария (код ' + code + ', сигнал ' + signal + '). ' + (log.trim().slice(-1600) || 'Лог пуст.') + ' Лог: ' + logPath));
-    });
+    // wscript.exe exits normally immediately after shell.Run(..., False).
+    // The batch script's ready marker, not the WSH process exit, confirms launch.
     const waitForReady = async () => {
       while (!settled) {
         if (spawned) {
@@ -634,7 +634,7 @@ async function checkGithubUpdate() {
         'User-Agent': 'CodePilot-Updater',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-      signal: AbortSignal.timeout(30000),
+      timeoutMs: 60000,
     });
     if (!releaseResponse.ok) {
       const errorBody = await releaseResponse.text().catch(() => '');
@@ -676,7 +676,7 @@ async function checkGithubUpdate() {
     send('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
     const downloadResponse = await fetchUpdateResource(asset.browser_download_url, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(10 * 60 * 1000),
+      timeoutMs: 10 * 60 * 1000,
     });
     if (!downloadResponse.ok || !downloadResponse.body) {
       throw new Error('Не удалось скачать установщик (HTTP ' + downloadResponse.status + ').');
