@@ -576,7 +576,8 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
       clearTimeout(timeout);
       reject(error);
     });
-  });}
+  });
+}
 async function checkGithubUpdate() {
   if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updateInstalling) return;
   updateCheckInFlight = true;
