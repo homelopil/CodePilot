@@ -19,6 +19,7 @@ declare global {
       pickAttachments: () => Promise<ChatAttachment[]>;
       runAgent: (messages: ChatMessage[], options?: { autonomous?: boolean; fullAccess?: boolean }, attachments?: ChatAttachment[]) => Promise<{ ok: boolean; error?: string }>;
       getAppVersion: () => Promise<string>;
+      startupMark: (stage: string) => void;
       checkUpdates: () => Promise<{ ok: boolean; message?: string }>;
       installUpdate: () => Promise<{ ok: boolean; message?: string }>;
       openUpdateLog: () => Promise<{ ok: boolean; message?: string }>;
