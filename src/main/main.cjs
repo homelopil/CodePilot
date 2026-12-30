@@ -14,6 +14,7 @@ const { createUpdaterController, createUpdaterLogger } = require('./updater.cjs'
 const providerFetch = (...args) => net.fetch(...args);
 
 let mainWindow;
+let startupLogWrite = Promise.resolve();
 let projectRoot = null;
 let workspaceRoot = null;
 let settings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', encryptedApiKey: '' };
@@ -38,6 +39,7 @@ function createWindow() {
     minWidth: 1050,
     minHeight: 680,
     backgroundColor: '#101114',
+    show: false,
     title: 'CodePilot',
     autoHideMenuBar: true,
     webPreferences: {
@@ -49,6 +51,13 @@ function createWindow() {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  mainWindow.once('ready-to-show', () => {
+    logStartupStage('window-ready-to-show');
+    if (!mainWindow.isDestroyed()) mainWindow.show();
+  });
+  mainWindow.on('show', () => logStartupStage('window-shown'));
+  mainWindow.on('closed', () => logStartupStage('window-closed'));
+  mainWindow.webContents.on('dom-ready', () => logStartupStage('dom-ready'));
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const allowed = devUrl ? url.startsWith(devUrl) : url.startsWith('file://');
@@ -378,9 +387,26 @@ async function runAgent(userMessages, options = {}, attachments = []) {
 
 
 
+const startupProcessStartedAt = process.hrtime.bigint();
+function logStartupStage(stage) {
+  const elapsedMs = Number(process.hrtime.bigint() - startupProcessStartedAt) / 1e6;
+  const line = `[${new Date().toISOString()}] ${stage}; elapsed=${elapsedMs.toFixed(1)}ms\\n`;
+  console.info('[startup]', line.trim());
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    startupLogWrite = startupLogWrite
+      .then(() => fs.mkdir(logDir, { recursive: true }))
+      .then(() => fs.appendFile(path.join(logDir, 'startup.log'), line, 'utf8'))
+      .catch(error => console.warn('[startup] Could not write startup log:', error.message));
+  } catch (error) {
+    console.warn('[startup] Could not initialize startup log:', error.message);
+  }
+}
+
 let startupReady = Promise.resolve();
 
 app.whenReady().then(() => {
+  logStartupStage('electron-ready');
   updaterLogPath = path.join(app.getPath('userData'), 'logs', 'updater.log');
   updaterController = createUpdaterController({
     app,
@@ -397,12 +423,15 @@ app.whenReady().then(() => {
   // must not delay the first paint of the application.
   workspaceRoot = path.join(app.getPath('documents'), 'CodePilot Workspace');
   createWindow();
+  logStartupStage('window-created');
+  mainWindow.webContents.once('did-finish-load', () => logStartupStage('renderer-loaded'));
 
   // Load disk-backed state in the background. IPC handlers that depend on it
   // await this promise, so the renderer can appear without racing settings.
   startupReady = (async () => {
     await fs.mkdir(workspaceRoot, { recursive: true });
     await loadSettings();
+    logStartupStage('settings-loaded');
   })();
 
   startupReady.catch(error => {
@@ -520,6 +549,9 @@ ipcMain.handle('attachments:pick', async () => {
   return attachments;
 });
 ipcMain.handle('agent:run', async (_event, messages, options, attachments) => runAgent(messages, options || {}, attachments || []));
+ipcMain.on('startup:mark', (_event, stage) => {
+  if (typeof stage === 'string' && /^[a-z0-9-]{1,48}$/.test(stage)) logStartupStage(stage);
+});
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('updates:check', async () => {
   if (!updaterController) return { ok: false, message: 'Модуль обновления ещё не инициализирован.' };
