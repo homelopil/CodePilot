@@ -8,13 +8,20 @@ module.exports = {
     'package.json',
     'update-config.json',
   ],
+  publish: [{
+    provider: 'github',
+    owner: 'homelopil',
+    repo: 'CodePilot',
+    releaseType: 'release',
+    publishAutoUpdate: true,
+  }],
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
   },
   nsis: {
     oneClick: false,
     perMachine: false,
-    allowElevation: false,
+    allowElevation: true,
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,

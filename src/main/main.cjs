@@ -1,63 +1,17 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, net, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { spawn } = require('node:child_process');
-const { createWriteStream } = require('node:fs');
-const { Readable, Transform } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const updateConfig = require('../../update-config.json');
 const providerClient = require('./providers/provider-client.cjs');
+const { autoUpdater } = require('electron-updater');
+const { createUpdaterController, createUpdaterLogger } = require('./updater.cjs');
 
 // Use Chromium's network stack for provider requests: it respects the desktop proxy configuration
 // and avoids relying on Node/undici's separate HTTP transport.
 const providerFetch = (...args) => net.fetch(...args);
-
-// GitHub can briefly return 502/503/504 during release/API traffic.
-// Retry transient failures with backoff in both network stacks before reporting an error.
-async function fetchUpdateResource(url, options = {}) {
-  const headers = {
-    ...(options.headers || {}),
-    'Cache-Control': 'no-cache',
-    Pragma: 'no-cache',
-  };
-  const { timeoutMs = 30000, ...fetchOptions } = options;
-  const makeRequestOptions = () => ({
-    ...fetchOptions,
-    headers,
-    cache: 'no-store',
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const failures = [];
-  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await net.fetch(url, makeRequestOptions());
-      if (response.status < 500) return response;
-      const body = await response.clone().text().catch(() => '');
-      failures.push('Electron HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
-    } catch (error) {
-      failures.push('Electron: ' + (error?.message || String(error)));
-    }
-    if (attempt < 2) await pause(1200 * (attempt + 1));
-  }
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await globalThis.fetch(url, makeRequestOptions());
-      if (response.status < 500) return response;
-      const body = await response.clone().text().catch(() => '');
-      failures.push('Node HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
-    } catch (error) {
-      failures.push('Node: ' + (error?.message || String(error)));
-    }
-    if (attempt < 2) await pause(1200 * (attempt + 1));
-  }
-
-  throw new Error('Не удалось связаться с GitHub после повторных попыток. ' + failures.slice(-2).join('. '));
-}
 
 let mainWindow;
 let projectRoot = null;
@@ -67,12 +21,8 @@ let agentSettings = { maxSteps: 30, responseStyle: 'balanced', customInstruction
 const approvalWaiters = new Map();
 const IGNORED = new Set(['node_modules', '.git', '.next', '.nuxt', 'dist', 'build', 'release', '.venv', 'venv', '__pycache__', '.cache']);
 const MAX_FILE_CHARS = 180000;
-const UPDATE_REPOSITORY = String(updateConfig.repository || 'homelopil/CodePilot');
-const UPDATE_INTERVAL_MS = Math.max(1, Number(updateConfig.checkIntervalHours || 6)) * 60 * 60 * 1000;
-let updateCheckTimer = null;
-let updateCheckInFlight = false;
-let preparedUpdate = null;
-let updateInstalling = false;
+let updaterController = null;
+let updaterLogPath = null;
 let autonomousRun = false;
 
 function send(channel, payload) {
@@ -427,324 +377,25 @@ async function runAgent(userMessages, options = {}, attachments = []) {
 }
 
 
-function compareVersions(left, right) {
-  const a = String(left).split('.').map(part => Number.parseInt(part, 10) || 0);
-  const b = String(right).split('.').map(part => Number.parseInt(part, 10) || 0);
-  const length = Math.max(a.length, b.length);
-  for (let i = 0; i < length; i++) {
-    const av = a[i] || 0;
-    const bv = b[i] || 0;
-    if (av > bv) return 1;
-    if (av < bv) return -1;
-  }
-  return 0;
-}
-
-function updaterPowerShellSource() {
-  return String.raw`param(
-  [Parameter(Mandatory=$true)][string]$InstallerPath,
-  [Parameter(Mandatory=$true)][string]$InstallDirectory,
-  [Parameter(Mandatory=$true)][int]$ParentProcessId,
-  [Parameter(Mandatory=$true)][string]$ExecutablePath,
-  [Parameter(Mandatory=$true)][string]$LogPath,
-  [Parameter(Mandatory=$true)][string]$ReadyPath
-)
-$ErrorActionPreference = 'Stop'
-function Log([string]$Message) {
-  Add-Content -LiteralPath $LogPath -Value "$(Get-Date -Format o) $Message" -Encoding UTF8
-}
-try {
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null
-  Log "Updater started. PID=$PID"
-  Set-Content -LiteralPath $ReadyPath -Value 'started' -Encoding ASCII
-  Log "Waiting for CodePilot PID $ParentProcessId to exit."
-  while (Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
-  if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) { throw "Installer not found: $InstallerPath" }
-  Log "Installer exists: $InstallerPath"
-  Log "Install directory: $InstallDirectory"
-  # NSIS expects /D= as the final raw argument; the remainder is the install path.
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = $InstallerPath
-  $psi.Arguments = '/S /D=' + $InstallDirectory
-  $psi.WorkingDirectory = Split-Path -Parent $InstallerPath
-  $psi.UseShellExecute = $false
-  $psi.CreateNoWindow = $true
-  $installer = [System.Diagnostics.Process]::Start($psi)
-  if ($null -eq $installer) { throw 'Windows did not start the silent installer process.' }
-  Log "Silent installer started. PID=$($installer.Id)"
-  $installer.WaitForExit()
-  Log "Silent installer exit code: $($installer.ExitCode)"
-
-  # If silent NSIS installation is rejected or fails, retry interactively.
-  # This prevents the app from remaining closed with no visible recovery path.
-  if ($installer.ExitCode -ne 0) {
-    Log 'Silent installation failed; launching the installer with its normal UI.'
-    $interactivePsi = New-Object System.Diagnostics.ProcessStartInfo
-    $interactivePsi.FileName = $InstallerPath
-    $interactivePsi.Arguments = '/D=' + $InstallDirectory
-    $interactivePsi.WorkingDirectory = Split-Path -Parent $InstallerPath
-    $interactivePsi.UseShellExecute = $true
-    $interactivePsi.ErrorDialog = $true
-    $interactiveInstaller = [System.Diagnostics.Process]::Start($interactivePsi)
-    if ($null -eq $interactiveInstaller) { throw 'Windows did not start the interactive installer.' }
-    Log "Interactive installer started. PID=$($interactiveInstaller.Id)"
-    $interactiveInstaller.WaitForExit()
-    Log "Interactive installer exit code: $($interactiveInstaller.ExitCode)"
-    if ($interactiveInstaller.ExitCode -ne 0) { throw "Interactive installer failed with exit code $($interactiveInstaller.ExitCode)" }
-  }
-  $restartPath = $ExecutablePath
-  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { $restartPath = Join-Path $InstallDirectory 'CodePilot.exe' }
-  if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { throw "Updated executable not found: $restartPath" }
-  Log "Starting updated app: $restartPath"
-  Start-Process -FilePath $restartPath -WorkingDirectory (Split-Path -Parent $restartPath) | Out-Null
-  Log 'Restart command sent.'
-  Start-Sleep -Seconds 3
-  Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-} catch {
-  Log ("UPDATE ERROR: " + $_.Exception.ToString())
-} finally {
-  Log 'Updater finished.'
-}`;
-}
-
-function updaterCmdSource({ installerPath, installDirectory, parentProcessId, executablePath, logPath, readyPath }) {
-  const quote = value => '"' + String(value).replace(/"/g, '""') + '"';
-  return [
-    '@echo off',
-    'setlocal',
-    'set "INSTALLER=' + installerPath + '"',
-    'set "INSTALLDIR=' + installDirectory + '"',
-    'set "PARENT=' + parentProcessId + '"',
-    'set "EXE=' + executablePath + '"',
-    'set "LOG=' + logPath + '"',
-    'set "READY=' + readyPath + '"',
-    '>>"%LOG%" echo [%date% %time%] CMD updater started.',
-    '>"%READY%" echo started',
-    ':wait_parent',
-    'for /f "tokens=2" %%P in (\'tasklist /FI "PID eq %PARENT%" /NH\') do if "%%P"=="%PARENT%" (timeout /t 1 /nobreak >nul & goto wait_parent)',
-    'if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait_parent)',
-    'if not exist "%INSTALLER%" (>>"%LOG%" echo Installer missing: %INSTALLER% & exit /b 2)',
-    '>>"%LOG%" echo Starting silent installer.',
-    'start /wait "" "%INSTALLER%" /S "/D=%INSTALLDIR%"',
-    'set "INSTALL_EXIT=%ERRORLEVEL%"',
-    '>>"%LOG%" echo Silent installer exit code: %INSTALL_EXIT%',
-    'if not "%INSTALL_EXIT%"=="0" (',
-    '  >>"%LOG%" echo Retrying installer interactively.',
-    '  start /wait "" "%INSTALLER%" "/D=%INSTALLDIR%"',
-    '  set "INSTALL_EXIT=%ERRORLEVEL%"',
-    '  >>"%LOG%" echo Interactive installer exit code: %INSTALL_EXIT%',
-    ')',
-    'if not "%INSTALL_EXIT%"=="0" (>>"%LOG%" echo Installer failed. & exit /b %INSTALL_EXIT%)',
-    'if not exist "%EXE%" (>>"%LOG%" echo Updated executable not found: %EXE% & exit /b 3)',
-    '>>"%LOG%" echo Starting updated app.',
-    'start "" "%EXE%"',
-    '>>"%LOG%" echo Restart command sent.',
-    'timeout /t 3 /nobreak >nul',
-    'del /f /q "%INSTALLER%" >nul 2>nul',
-    'exit /b 0',
-  ].join('\r\n');
-}
-
-async function prepareAndLaunchInstaller(installerPath, installDirectory, version) {
-  const tempDir = path.join(app.getPath('temp'), 'CodePilotUpdates');
-  await fs.mkdir(tempDir, { recursive: true });
-  const safeVersion = version.replace(/[^0-9.]/g, '_');
-  const scriptPath = path.join(tempDir, 'install-' + safeVersion + '.cmd');
-  const logPath = path.join(tempDir, 'update.log');
-  const readyPath = path.join(tempDir, 'updater-' + safeVersion + '.started');
-  await fs.rm(readyPath, { force: true }).catch(() => undefined);
-  const script = updaterCmdSource({
-    installerPath,
-    installDirectory,
-    parentProcessId: process.pid,
-    executablePath: app.getPath('exe'),
-    logPath,
-    readyPath,
-  });
-  await fs.writeFile(scriptPath, script, 'utf8');
-  await fs.writeFile(logPath, '[' + new Date().toISOString() + '] Launch requested for CodePilot ' + version + '.\n', { flag: 'a' });
-  const commandProcessor = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
-  const launcherPath = path.join(tempDir, 'launch-' + safeVersion + '.vbs');
-  const vbsString = value => '"' + String(value).replace(/"/g, '""') + '"';
-  const hiddenCommand = '"' + commandProcessor + '" /d /c "' + scriptPath + '"';
-  await fs.writeFile(launcherPath, [
-    'Set shell = CreateObject("WScript.Shell")',
-    'shell.Run ' + vbsString(hiddenCommand) + ', 0, False',
-  ].join('\r\n'), 'utf8');
-  await new Promise((resolve, reject) => {
-    const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), [launcherPath], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    let spawned = false;
-    let settled = false;
-    const timeout = setTimeout(async () => {
-      if (settled) return;
-      settled = true;
-      const log = await fs.readFile(logPath, 'utf8').catch(() => '');
-      reject(new Error('CMD не подтвердил запуск сценария обновления за 15 секунд. ' + (log.trim().slice(-1600) || 'Лог пуст.') + ' Лог: ' + logPath));
-    }, 15000);
-    child.once('error', error => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      fs.appendFile(logPath, '[CodePilot] CMD spawn error: ' + (error.stack || error.message || String(error)) + '\n').catch(() => undefined);
-      reject(error);
-    });
-    child.once('spawn', () => {
-      spawned = true;
-      child.unref();
-    });
-    // wscript.exe exits normally immediately after shell.Run(..., False).
-    // The batch script's ready marker, not the WSH process exit, confirms launch.
-    const waitForReady = async () => {
-      while (!settled) {
-        if (spawned) {
-          try {
-            await fs.access(readyPath);
-            settled = true;
-            clearTimeout(timeout);
-            fs.appendFile(logPath, '[CodePilot] CMD updater confirmed ready.\n').catch(() => undefined);
-            resolve();
-            return;
-          } catch { /* cmd.exe is starting the batch file. */ }
-        }
-        await new Promise(r => setTimeout(r, 200));
-      }
-    };
-    waitForReady().catch(error => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      reject(error);
-    });
-  });
-}
-async function checkGithubUpdate() {
-  if (!app.isPackaged || process.platform !== 'win32' || updateCheckInFlight || updateInstalling) return;
-  updateCheckInFlight = true;
-  let tempInstaller = null;
-  try {
-    send('update', { state: 'checking', message: 'Проверяем обновления на GitHub…' });
-    const releaseUrl = 'https://api.github.com/repos/' + UPDATE_REPOSITORY + '/releases/latest';
-    const releaseResponse = await fetchUpdateResource(releaseUrl, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'CodePilot-Updater',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      timeoutMs: 60000,
-    });
-    if (!releaseResponse.ok) {
-      const errorBody = await releaseResponse.text().catch(() => '');
-      let apiMessage = '';
-      try { apiMessage = JSON.parse(errorBody).message || ''; } catch { apiMessage = errorBody.slice(0, 300); }
-      if (releaseResponse.status === 404) throw new Error('GitHub API вернул 404: репозиторий или опубликованный релиз не найден. ' + apiMessage);
-      if (releaseResponse.status === 403) {
-        const remaining = releaseResponse.headers.get('x-ratelimit-remaining');
-        throw new Error('GitHub API вернул 403.' + (remaining === '0' ? ' Лимит запросов исчерпан.' : '') + (apiMessage ? ' ' + apiMessage : ''));
-      }
-      throw new Error('GitHub API вернул HTTP ' + releaseResponse.status + (apiMessage ? ': ' + apiMessage : '') + '.');
-    }
-
-    const release = await releaseResponse.json();
-    if (release.draft || release.prerelease) throw new Error('Последний релиз не предназначен для автоматической установки.');
-    const latestVersion = String(release.tag_name || '').replace(/^v/i, '').trim();
-    if (!/^\d+(?:\.\d+){1,3}$/.test(latestVersion)) throw new Error('В GitHub Release указана некорректная версия.');
-
-    const currentVersion = app.getVersion();
-    if (compareVersions(latestVersion, currentVersion) <= 0) {
-      preparedUpdate = null;
-      send('update', { state: 'current', version: currentVersion, message: 'Установлена последняя версия CodePilot ' + currentVersion + '.' });
-      return;
-    }
-
-    if (preparedUpdate && compareVersions(latestVersion, preparedUpdate.version) <= 0) {
-      send('update', { state: 'downloaded', version: preparedUpdate.version, percent: 100, message: 'Обновление ' + preparedUpdate.version + ' уже загружено и готово к установке.' });
-      return;
-    }
-
-    const installerName = 'CodePilot-Setup-' + latestVersion + '.exe';
-    const asset = Array.isArray(release.assets) ? release.assets.find(item => item.name === installerName) : null;
-    if (!asset || !asset.browser_download_url) throw new Error('В релизе отсутствует ' + installerName + '.');
-    const expectedDigest = String(asset.digest || '').toLowerCase();
-    if (!/^sha256:[a-f0-9]{64}$/.test(expectedDigest)) {
-      throw new Error('GitHub не предоставил SHA-256 установщика. Обновление отменено для безопасности.');
-    }
-
-    send('update', { state: 'available', version: latestVersion, message: 'Найдена версия ' + latestVersion + '. Загружаем установщик…' });
-    const downloadResponse = await fetchUpdateResource(asset.browser_download_url, {
-      redirect: 'follow',
-      timeoutMs: 10 * 60 * 1000,
-    });
-    if (!downloadResponse.ok || !downloadResponse.body) {
-      throw new Error('Не удалось скачать установщик (HTTP ' + downloadResponse.status + ').');
-    }
-
-    const tempDir = path.join(app.getPath('temp'), 'CodePilotUpdates');
-    await fs.mkdir(tempDir, { recursive: true });
-    tempInstaller = path.join(tempDir, installerName);
-    const totalBytes = Number(downloadResponse.headers.get('content-length')) || Number(asset.size) || 0;
-    let receivedBytes = 0;
-    let lastProgress = -1;
-    const progressStream = new Transform({ transform(chunk, _encoding, callback) {
-      receivedBytes += chunk.length;
-      if (totalBytes > 0) {
-        const percent = Math.min(99, Math.floor(receivedBytes / totalBytes * 100));
-        if (percent !== lastProgress) { lastProgress = percent; send('update', { state: 'downloading', version: latestVersion, percent, message: `Загрузка CodePilot ${latestVersion}: ${percent}%` }); }
-      }
-      callback(null, chunk);
-    }});
-    send('update', { state: 'downloading', version: latestVersion, percent: 0, message: 'Загружаем установщик…' });
-    await pipeline(Readable.fromWeb(downloadResponse.body), progressStream, createWriteStream(tempInstaller));
-
-    const hash = crypto.createHash('sha256');
-    const fileHandle = await fs.open(tempInstaller, 'r');
-    try {
-      const stream = fileHandle.createReadStream({ autoClose: false });
-      for await (const chunk of stream) hash.update(chunk);
-    } finally {
-      await fileHandle.close();
-    }
-    const actualDigest = 'sha256:' + hash.digest('hex');
-    if (actualDigest !== expectedDigest) {
-      throw new Error('SHA-256 установщика не совпадает с GitHub. Обновление отменено.');
-    }
-
-    if (preparedUpdate?.installerPath) {
-      await fs.rm(preparedUpdate.installerPath, { force: true }).catch(() => undefined);
-    }
-    preparedUpdate = { installerPath: tempInstaller, version: latestVersion };
-    send('update', {
-      state: 'downloaded',
-      percent: 100,
-      version: latestVersion,
-      message: 'Обновление ' + latestVersion + ' загружено и проверено. Нажми «Обновить», чтобы установить его. До установки CodePilot продолжит проверять новые версии.',
-    });
-    tempInstaller = null;
-  } catch (error) {
-    if (tempInstaller) await fs.rm(tempInstaller, { force: true }).catch(() => undefined);
-    console.error('[github-updater]', error);
-    send('update', { state: 'error', message: 'Ошибка обновления: ' + (error.message || String(error)) });
-  } finally {
-    updateCheckInFlight = false;
-  }
-}
-
-function setupAutoUpdates() {
-  if (!app.isPackaged || process.platform !== 'win32') return;
-  setTimeout(() => checkGithubUpdate(), 8000).unref?.();
-  updateCheckTimer = setInterval(() => checkGithubUpdate(), UPDATE_INTERVAL_MS);
-  updateCheckTimer.unref?.();
-}
 
 app.whenReady().then(async () => {
+  updaterLogPath = path.join(app.getPath('userData'), 'logs', 'updater.log');
+  updaterController = createUpdaterController({
+    app,
+    autoUpdater,
+    send: payload => send('update', payload),
+    logger: createUpdaterLogger(updaterLogPath),
+    checkIntervalHours: updateConfig.checkIntervalHours,
+    startupDelayMs: updateConfig.startupDelayMs,
+    platform: process.platform,
+  });
+  updaterController.initialize();
+
   workspaceRoot = path.join(app.getPath('documents'), 'CodePilot Workspace');
   await fs.mkdir(workspaceRoot, { recursive: true });
   await loadSettings();
   createWindow();
-  setupAutoUpdates();
+  updaterController.start();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
@@ -852,27 +503,19 @@ ipcMain.handle('attachments:pick', async () => {
 ipcMain.handle('agent:run', async (_event, messages, options, attachments) => runAgent(messages, options || {}, attachments || []));
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('updates:check', async () => {
-  if (!app.isPackaged || process.platform !== 'win32') return { ok: false, message: 'Проверка обновлений доступна в установленной Windows-версии CodePilot.' };
-  await checkGithubUpdate();
-  return { ok: true };
+  if (!updaterController) return { ok: false, message: 'Модуль обновления ещё не инициализирован.' };
+  return updaterController.checkForUpdates();
 });
 ipcMain.handle('updates:install', async () => {
-  if (!preparedUpdate?.installerPath) return { ok: false, message: 'Обновление ещё не загружено.' };
-  if (updateInstalling) return { ok: false, message: 'Установка уже запускается.' };
-  updateInstalling = true;
-  try {
-    await prepareAndLaunchInstaller(
-      preparedUpdate.installerPath,
-      path.dirname(app.getPath('exe')),
-      preparedUpdate.version,
-    );
-    app.quit();
-    return { ok: true };
-  } catch (error) {
-    updateInstalling = false;
-    send('update', { state: 'error', message: 'Не удалось запустить установщик: ' + (error.message || String(error)) });
-    return { ok: false, message: error.message || String(error) };
-  }
+  if (!updaterController) return { ok: false, message: 'Модуль обновления ещё не инициализирован.' };
+  return updaterController.installUpdate();
+});
+ipcMain.handle('updates:open-log', async () => {
+  if (!updaterLogPath) return { ok: false, message: 'Журнал обновлений ещё не инициализирован.' };
+  await fs.mkdir(path.dirname(updaterLogPath), { recursive: true });
+  await fs.appendFile(updaterLogPath, '');
+  const error = await shell.openPath(updaterLogPath);
+  return error ? { ok: false, message: error } : { ok: true };
 });
 ipcMain.handle('approval:respond', (_event, requestId, approved) => {
   const resolve = approvalWaiters.get(requestId);

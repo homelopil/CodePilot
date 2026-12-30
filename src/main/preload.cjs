@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('codepilot', {
   getAppVersion: () => ipcRenderer.invoke('app:version'),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
+  openUpdateLog: () => ipcRenderer.invoke('updates:open-log'),
   onUpdateEvent: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('update', listener);

@@ -21,6 +21,7 @@ declare global {
       getAppVersion: () => Promise<string>;
       checkUpdates: () => Promise<{ ok: boolean; message?: string }>;
       installUpdate: () => Promise<{ ok: boolean; message?: string }>;
+      openUpdateLog: () => Promise<{ ok: boolean; message?: string }>;
       onUpdateEvent: (callback: (event: UpdateEvent) => void) => () => void;
       respondApproval: (requestId: string, approved: boolean) => Promise<boolean>;
       onAgentEvent: (callback: (event: AgentEvent) => void) => () => void;
@@ -38,4 +39,4 @@ export type SettingsInput = { provider: string; baseUrl: string; model: string; 
 export type ApprovalRequest = { requestId: string; kind: 'write' | 'command'; path?: string; reason?: string; preview?: string; contentLength?: number; command?: string };
 export type AgentEvent = { type: string; [key: string]: any };
 
-export type UpdateEvent = { state: 'unconfigured' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'current' | 'error'; message: string; version?: string; percent?: number; transferred?: number; total?: number };
+export type UpdateEvent = { state: 'unconfigured' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'current' | 'error'; message: string; version?: string; percent?: number; transferred?: number; total?: number };

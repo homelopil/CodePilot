@@ -1,5 +1,4 @@
 {
-  "provider": "github-releases",
-  "repository": "homelopil/CodePilot",
-  "checkIntervalHours": 6
+  "checkIntervalHours": 6,
+  "startupDelayMs": 8000
 }
