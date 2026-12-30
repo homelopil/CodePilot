@@ -3,7 +3,7 @@ name: Build CodePilot for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, fix/single-release-per-tag]
 
 concurrency:
   group: codepilot-windows-${{ github.ref }}
@@ -112,7 +112,7 @@ jobs:
 
       - name: Prepare a clean draft release for uploads
         id: prepare
-        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -125,65 +125,59 @@ jobs:
               `CodePilot-Setup-${version}.exe.blockmap`,
               'latest.yml'
             ];
-            let release;
-            try {
-              const response = await github.rest.repos.getReleaseByTag({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag
-              });
-              release = response.data;
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              const created = await github.rest.repos.createRelease({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag_name: tag,
-                name: version,
-                draft: true,
-                prerelease: false
-              });
-              release = created.data;
+
+            // listReleases includes drafts; getReleaseByTag does not reliably expose them.
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100
+            });
+            const matching = releases.filter(item => item.tag_name === tag);
+            const complete = matching
+              .filter(item => required.every(name => item.assets.some(asset => asset.name === name)))
+              .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+
+            if (complete.length > 0) {
+              // Keep the release which actually contains all updater files.
+              const canonical = complete[0];
+              for (const duplicate of matching) {
+                if (duplicate.id === canonical.id) continue;
+                await github.rest.repos.deleteRelease({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  release_id: duplicate.id
+                });
+              }
+              core.setOutput('release_id', String(canonical.id));
+              core.setOutput('skip_build', 'true');
+              core.info(`Using complete release ${tag} (ID ${canonical.id}); removed ${matching.length - 1} duplicate release(s).`);
+              return;
             }
 
-            if (!release.draft) {
-              const names = new Set(release.assets.map(asset => asset.name));
-              const missing = required.filter(name => !names.has(name));
-              if (missing.length === 0) {
-                core.setOutput('skip_build', 'true');
-                core.info(`Release ${tag} became complete before preparation; skipping duplicate publication.`);
-                return;
-              }
-              // Delete the incomplete published release; the Git tag remains.
+            // No release has a complete updater asset set. Remove every partial or
+            // duplicate release for this tag, then create exactly one draft target.
+            for (const partial of matching) {
               await github.rest.repos.deleteRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                release_id: release.id
+                release_id: partial.id
               });
-              const recreated = await github.rest.repos.createRelease({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                tag_name: tag,
-                name: version,
-                draft: true,
-                prerelease: false
-              });
-              release = recreated.data;
-            } else {
-              // Remove stale partial assets from a draft before uploading this build.
-              for (const asset of release.assets) {
-                await github.rest.repos.deleteReleaseAsset({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  asset_id: asset.id
-                });
-              }
             }
 
-            if (!release.draft) {
-              throw new Error(`Could not prepare ${tag} as a draft release; refusing partial updater publication.`);
+            const created = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: version,
+              draft: true,
+              prerelease: false
+            });
+            if (!created.data.draft || created.data.tag_name !== tag) {
+              throw new Error(`GitHub did not create the expected draft release for ${tag}.`);
             }
-            core.setOutput('release_id', String(release.id));
+            core.setOutput('release_id', String(created.data.id));
+            core.setOutput('skip_build', 'false');
+            core.info(`Created the single upload target for ${tag}: release ID ${created.data.id}.`);
       - name: Setup Node.js
         if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         uses: actions/setup-node@v4
@@ -226,7 +220,7 @@ jobs:
           }
 
       - name: Verify assets and publish stable release
-        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
