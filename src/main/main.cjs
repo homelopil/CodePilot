@@ -378,7 +378,9 @@ async function runAgent(userMessages, options = {}, attachments = []) {
 
 
 
-app.whenReady().then(async () => {
+let startupReady = Promise.resolve();
+
+app.whenReady().then(() => {
   updaterLogPath = path.join(app.getPath('userData'), 'logs', 'updater.log');
   updaterController = createUpdaterController({
     app,
@@ -391,10 +393,23 @@ app.whenReady().then(async () => {
   });
   updaterController.initialize();
 
+  // Set the workspace path and show the window immediately. Disk initialization
+  // must not delay the first paint of the application.
   workspaceRoot = path.join(app.getPath('documents'), 'CodePilot Workspace');
-  await fs.mkdir(workspaceRoot, { recursive: true });
-  await loadSettings();
   createWindow();
+
+  // Load disk-backed state in the background. IPC handlers that depend on it
+  // await this promise, so the renderer can appear without racing settings.
+  startupReady = (async () => {
+    await fs.mkdir(workspaceRoot, { recursive: true });
+    await loadSettings();
+  })();
+
+  startupReady.catch(error => {
+    console.error('[startup] Failed to initialize local data:', error);
+    send('startup:error', { message: error.message || String(error) });
+  });
+
   updaterController.start();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -414,7 +429,7 @@ ipcMain.handle('project:close', () => {
   projectRoot = null;
   return { path: workspaceRoot, name: 'Личная рабочая область', kind: 'workspace' };
 });
-ipcMain.handle('project:tree', (_event, relativePath) => listTree(relativePath));
+ipcMain.handle('project:tree', async (_event, relativePath) => { await startupReady; return listTree(relativePath); });
 ipcMain.handle('project:read-file', async (_event, relativePath) => {
   const target = await safeTarget(relativePath, true);
   const stat = await fs.stat(target);
@@ -426,9 +441,10 @@ ipcMain.handle('project:save-file', async (_event, relativePath, content) => {
   await fs.writeFile(target, String(content), 'utf8');
   return true;
 });
-ipcMain.handle('settings:get', () => publicSettings());
-ipcMain.handle('agent-settings:get', () => ({ ...agentSettings }));
+ipcMain.handle('settings:get', async () => { await startupReady; return publicSettings(); });
+ipcMain.handle('agent-settings:get', async () => { await startupReady; return { ...agentSettings }; });
 ipcMain.handle('agent-settings:save', async (_event, input = {}) => {
+  await startupReady;
   const maxSteps = Math.max(5, Math.min(50, Number.parseInt(input.maxSteps, 10) || 30));
   const responseStyle = ['concise', 'balanced', 'detailed'].includes(input.responseStyle) ? input.responseStyle : 'balanced';
   agentSettings = { maxSteps, responseStyle, customInstructions: String(input.customInstructions || '').slice(0, 8000), autonomousByDefault: Boolean(input.autonomousByDefault) };
@@ -436,6 +452,7 @@ ipcMain.handle('agent-settings:save', async (_event, input = {}) => {
   return { ...agentSettings };
 });
 ipcMain.handle('settings:save', async (_event, input) => {
+  await startupReady;
   settings.provider = String(input.provider || 'OpenRouter');
   settings.baseUrl = String(input.baseUrl || 'https://openrouter.ai/api/v1').trim();
   settings.model = String(input.model || '').trim();
@@ -446,8 +463,9 @@ ipcMain.handle('settings:save', async (_event, input) => {
   await persistSettings();
   return publicSettings();
 });
-ipcMain.handle('settings:clear-key', async () => { settings.encryptedApiKey = ''; await persistSettings(); return publicSettings(); });
+ipcMain.handle('settings:clear-key', async () => { await startupReady; settings.encryptedApiKey = ''; await persistSettings(); return publicSettings(); });
 ipcMain.handle('provider:models', async (_event, config = {}) => {
+  await startupReady;
   const apiKey = config.apiKey || getApiKey();
   return providerClient.listModels({
     provider: config.provider || settings.provider,
@@ -457,6 +475,7 @@ ipcMain.handle('provider:models', async (_event, config = {}) => {
   });
 });
 ipcMain.handle('provider:test', async (_event, config = {}) => {
+  await startupReady;
   const apiKey = config.apiKey || getApiKey();
   return providerClient.diagnoseConnection({
     provider: config.provider || settings.provider,
