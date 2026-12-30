@@ -564,7 +564,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   await fs.writeFile(launcherPath, [
     'Set shell = CreateObject("WScript.Shell")',
     'shell.Run ' + vbsString(hiddenCommand) + ', 0, False',
-  ].join('\\r\\n'), 'utf8');
+  ].join('\r\n'), 'utf8');
   await new Promise((resolve, reject) => {
     const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), [launcherPath], {
       detached: true,
