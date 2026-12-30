@@ -515,7 +515,7 @@ function updaterCmdSource({ installerPath, installDirectory, parentProcessId, ex
     '>>"%LOG%" echo [%date% %time%] CMD updater started.',
     '>"%READY%" echo started',
     ':wait_parent',
-    'tasklist /FI "PID eq %PARENT%" /NH 2>nul | findstr /R /C:"[0-9][0-9]*" >nul',
+    'for /f "tokens=2" %%P in (\'tasklist /FI "PID eq %PARENT%" /NH\') do if "%%P"=="%PARENT%" (timeout /t 1 /nobreak >nul & goto wait_parent)',
     'if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait_parent)',
     'if not exist "%INSTALLER%" (>>"%LOG%" echo Installer missing: %INSTALLER% & exit /b 2)',
     '>>"%LOG%" echo Starting silent installer.',
