@@ -111,7 +111,8 @@ jobs:
             }
 
       - name: Prepare a clean draft release for uploads
-        if: steps.tag.outputs.skip_build != 'true'
+        id: prepare
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -182,28 +183,29 @@ jobs:
             if (!release.draft) {
               throw new Error(`Could not prepare ${tag} as a draft release; refusing partial updater publication.`);
             }
+            core.setOutput('release_id', String(release.id));
       - name: Setup Node.js
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Install dependencies
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         run: npm install --no-audit --no-fund
 
       - name: Run unit tests
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         run: npm test
 
       - name: Build and publish NSIS installer and updater metadata
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         run: npm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify local updater outputs
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -224,10 +226,11 @@ jobs:
           }
 
       - name: Verify assets and publish stable release
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
+          RELEASE_ID: ${{ steps.prepare.outputs.release_id }}
         with:
           script: |
             const version = process.env.VERSION;
@@ -237,12 +240,19 @@ jobs:
               `CodePilot-Setup-${version}.exe.blockmap`,
               'latest.yml'
             ];
-            const response = await github.rest.repos.getReleaseByTag({
+            const releaseId = Number(process.env.RELEASE_ID);
+            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) {
+              throw new Error(`Draft release ID was not provided for ${tag}; refusing to publish an unverified release.`);
+            }
+            const response = await github.rest.repos.getRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              tag
+              release_id: releaseId
             });
             let release = response.data;
+            if (release.tag_name !== tag) {
+              throw new Error(`Release ID ${releaseId} belongs to ${release.tag_name}, expected ${tag}.`);
+            }
             const names = new Set(release.assets.map(asset => asset.name));
             const missing = required.filter(name => !names.has(name));
             if (missing.length) {
@@ -269,7 +279,7 @@ jobs:
             }
 
       - name: Upload installer and updater metadata artifact
-        if: steps.tag.outputs.skip_build != 'true'
+        if: steps.tag.outputs.skip_build != 'true' && steps.prepare.outputs.skip_build != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: CodePilot-Windows-Installer
