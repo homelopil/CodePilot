@@ -3,7 +3,7 @@ name: Build CodePilot for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/single-release-per-tag]
+    branches: [main, fix/single-release-per-tag, test/fast-nsis-update-0.4.13]
 
 concurrency:
   group: codepilot-windows-${{ github.ref }}

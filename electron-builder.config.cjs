@@ -21,10 +21,10 @@ module.exports = {
     target: [{ target: 'nsis', arch: ['x64'] }],
   },
   nsis: {
-    oneClick: false,
+    oneClick: true,
     perMachine: false,
-    allowElevation: true,
-    allowToChangeInstallationDirectory: true,
+    allowElevation: false,
+    allowToChangeInstallationDirectory: false,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     artifactName: 'CodePilot-Setup-${version}.${ext}',
