@@ -49,12 +49,39 @@ jobs:
           "value=$($package.version)" >> $env:GITHUB_OUTPUT
 
       - name: Ensure release tag exists for this commit
+        id: tag
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
         with:
           script: |
-            const tag = `v${process.env.VERSION}`;
+            const version = process.env.VERSION;
+            const tag = `v${version}`;
+            const required = [
+              `CodePilot-Setup-${version}.exe`,
+              `CodePilot-Setup-${version}.exe.blockmap`,
+              'latest.yml'
+            ];
+            let release = null;
+            try {
+              const response = await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag
+              });
+              release = response.data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            if (release && !release.draft) {
+              const names = new Set(release.assets.map(asset => asset.name));
+              if (required.every(name => names.has(name))) {
+                core.setOutput('skip_build', 'true');
+                core.info(`Release ${tag} is already complete and published; no rebuild is needed.`);
+                return;
+              }
+            }
+
             const ref = `tags/${tag}`;
             let existingTag = null;
             try {
@@ -84,6 +111,7 @@ jobs:
             }
 
       - name: Prepare a clean draft release for uploads
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -117,21 +145,15 @@ jobs:
               release = created.data;
             }
 
-            const existingNames = new Set(release.assets.map(asset => asset.name));
-            const missing = required.filter(name => !existingNames.has(name));
-            if (!release.draft && missing.length === 0) {
-              throw new Error(`Release ${tag} is already complete and published. Bump package.json before publishing another build.`);
-            }
-
-            const existingNames = new Set(release.assets.map(asset => asset.name));
-            const missing = required.filter(name => !existingNames.has(name));
-            if (!release.draft && missing.length === 0) {
-              throw new Error(`Release ${tag} is already complete and published. Bump package.json before publishing another build.`);
-            }
-
             if (!release.draft) {
-              // GitHub does not reliably convert an already-published release back to draft.
-              // Delete only the incomplete release (the Git tag remains), then recreate it cleanly.
+              const names = new Set(release.assets.map(asset => asset.name));
+              const missing = required.filter(name => !names.has(name));
+              if (missing.length === 0) {
+                core.setOutput('skip_build', 'true');
+                core.info(`Release ${tag} became complete before preparation; skipping duplicate publication.`);
+                return;
+              }
+              // Delete the incomplete published release; the Git tag remains.
               await github.rest.repos.deleteRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -147,7 +169,7 @@ jobs:
               });
               release = recreated.data;
             } else {
-              // Remove stale assets from an existing draft before uploading this build.
+              // Remove stale partial assets from a draft before uploading this build.
               for (const asset of release.assets) {
                 await github.rest.repos.deleteReleaseAsset({
                   owner: context.repo.owner,
@@ -158,26 +180,30 @@ jobs:
             }
 
             if (!release.draft) {
-              throw new Error(`Could not prepare ${tag} as a draft release; refusing to publish partial updater assets.`);
+              throw new Error(`Could not prepare ${tag} as a draft release; refusing partial updater publication.`);
             }
-
       - name: Setup Node.js
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Install dependencies
+        if: steps.tag.outputs.skip_build != 'true'
         run: npm install --no-audit --no-fund
 
       - name: Run unit tests
+        if: steps.tag.outputs.skip_build != 'true'
         run: npm test
 
       - name: Build and publish NSIS installer and updater metadata
+        if: steps.tag.outputs.skip_build != 'true'
         run: npm run release:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify local updater outputs
+        if: steps.tag.outputs.skip_build != 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -198,6 +224,7 @@ jobs:
           }
 
       - name: Verify assets and publish stable release
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/github-script@v7
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -242,6 +269,7 @@ jobs:
             }
 
       - name: Upload installer and updater metadata artifact
+        if: steps.tag.outputs.skip_build != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: CodePilot-Windows-Installer
