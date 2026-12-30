@@ -123,24 +123,42 @@ jobs:
               throw new Error(`Release ${tag} is already complete and published. Bump package.json before publishing another build.`);
             }
 
+            const existingNames = new Set(release.assets.map(asset => asset.name));
+            const missing = required.filter(name => !existingNames.has(name));
+            if (!release.draft && missing.length === 0) {
+              throw new Error(`Release ${tag} is already complete and published. Bump package.json before publishing another build.`);
+            }
+
             if (!release.draft) {
-              const reverted = await github.rest.repos.updateRelease({
+              // GitHub does not reliably convert an already-published release back to draft.
+              // Delete only the incomplete release (the Git tag remains), then recreate it cleanly.
+              await github.rest.repos.deleteRelease({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
-                release_id: release.id,
+                release_id: release.id
+              });
+              const recreated = await github.rest.repos.createRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_name: tag,
+                name: version,
                 draft: true,
                 prerelease: false
               });
-              release = reverted.data;
+              release = recreated.data;
+            } else {
+              // Remove stale assets from an existing draft before uploading this build.
+              for (const asset of release.assets) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  asset_id: asset.id
+                });
+              }
             }
 
-            // Remove stale partial assets before uploading the complete build.
-            for (const asset of release.assets) {
-              await github.rest.repos.deleteReleaseAsset({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                asset_id: asset.id
-              });
+            if (!release.draft) {
+              throw new Error(`Could not prepare ${tag} as a draft release; refusing to publish partial updater assets.`);
             }
 
       - name: Setup Node.js
