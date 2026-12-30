@@ -12,7 +12,9 @@ module.exports = {
     provider: 'github',
     owner: 'homelopil',
     repo: 'CodePilot',
-    releaseType: 'release',
+    // The workflow creates the draft release before electron-builder uploads
+    // assets. Publishing it as stable is a separate, validated CI step.
+    releaseType: 'draft',
     publishAutoUpdate: true,
   }],
   win: {
