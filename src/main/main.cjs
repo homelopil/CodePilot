@@ -455,11 +455,28 @@ try {
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $installer = [System.Diagnostics.Process]::Start($psi)
-  if ($null -eq $installer) { throw 'Windows did not start the installer process.' }
-  Log "Installer started. PID=$($installer.Id)"
+  if ($null -eq $installer) { throw 'Windows did not start the silent installer process.' }
+  Log "Silent installer started. PID=$($installer.Id)"
   $installer.WaitForExit()
-  Log "Installer exit code: $($installer.ExitCode)"
-  if ($installer.ExitCode -ne 0) { throw "Installer failed with exit code $($installer.ExitCode)" }
+  Log "Silent installer exit code: $($installer.ExitCode)"
+
+  # If silent NSIS installation is rejected or fails, retry interactively.
+  # This prevents the app from remaining closed with no visible recovery path.
+  if ($installer.ExitCode -ne 0) {
+    Log 'Silent installation failed; launching the installer with its normal UI.'
+    $interactivePsi = New-Object System.Diagnostics.ProcessStartInfo
+    $interactivePsi.FileName = $InstallerPath
+    $interactivePsi.Arguments = '/D=' + $InstallDirectory
+    $interactivePsi.WorkingDirectory = Split-Path -Parent $InstallerPath
+    $interactivePsi.UseShellExecute = $true
+    $interactivePsi.ErrorDialog = $true
+    $interactiveInstaller = [System.Diagnostics.Process]::Start($interactivePsi)
+    if ($null -eq $interactiveInstaller) { throw 'Windows did not start the interactive installer.' }
+    Log "Interactive installer started. PID=$($interactiveInstaller.Id)"
+    $interactiveInstaller.WaitForExit()
+    Log "Interactive installer exit code: $($interactiveInstaller.ExitCode)"
+    if ($interactiveInstaller.ExitCode -ne 0) { throw "Interactive installer failed with exit code $($interactiveInstaller.ExitCode)" }
+  }
   $restartPath = $ExecutablePath
   if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { $restartPath = Join-Path $InstallDirectory 'CodePilot.exe' }
   if (-not (Test-Path -LiteralPath $restartPath -PathType Leaf)) { throw "Updated executable not found: $restartPath" }
