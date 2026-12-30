@@ -96,6 +96,13 @@ test('updater silently downloads and installs on normal app quit', () => {
   assert.equal(typeof autoUpdater.crossOriginHeaders, 'function');
 });
 
+test('NSIS app check avoids the unavailable default process-info macro', () => {
+  const installerMacro = fs.readFileSync(path.join(__dirname, '../../build/installer.nsh'), 'utf8');
+  assert.match(installerMacro, /nsProcess::FindProcess/);
+  assert.match(installerMacro, /WaitForSingleObject/);
+  assert.doesNotMatch(installerMacro, /_CHECK_APP_RUNNING/);
+});
+
 test('passes the current app PID to the NSIS update handoff', () => {
   const key = 'CODEPILOT_UPDATE_PARENT_PID';
   const previous = process.env[key];
