@@ -21,6 +21,7 @@ module.exports = {
     target: [{ target: 'nsis', arch: ['x64'] }],
   },
   nsis: {
+    include: 'build/installer.nsh',
     oneClick: true,
     perMachine: false,
     allowElevation: false,
