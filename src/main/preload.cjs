@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('codepilot', {
   pickAttachments: () => ipcRenderer.invoke('attachments:pick'),
   runAgent: (messages, options, attachments) => ipcRenderer.invoke('agent:run', messages, options, attachments),
   getAppVersion: () => ipcRenderer.invoke('app:version'),
+  startupMark: (stage) => ipcRenderer.send('startup:mark', stage),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
   openUpdateLog: () => ipcRenderer.invoke('updates:open-log'),
