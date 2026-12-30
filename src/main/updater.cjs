@@ -47,8 +47,8 @@ function createUpdaterController(options) {
     autoUpdater,
     send = () => undefined,
     logger = console,
-    checkIntervalHours = 6,
-    startupDelayMs = 8000,
+    checkIntervalHours = 1,
+    startupDelayMs = 3000,
     platform = process.platform,
     timers = globalThis,
   } = options || {};
@@ -92,8 +92,10 @@ function createUpdaterController(options) {
     initialized = true;
     if (!isSupported()) return false;
 
+    // Download in the background. Install silently on normal app exit, like Spotify.
+    // The user can still choose the explicit restart button to apply it immediately.
     autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = false;
     autoUpdater.allowDowngrade = false;
     autoUpdater.crossOriginHeaders = () => [];
@@ -108,7 +110,7 @@ function createUpdaterController(options) {
       latestVersion = String(info && info.version ? info.version : '');
       downloading = Boolean(autoUpdater.autoDownload);
       updateDownloaded = false;
-      publish('available', 'Найдена версия ' + (latestVersion || 'новая') + '. Загружаем обновление…',
+      publish('available', 'Найдена версия ' + (latestVersion || 'новая') + '. Загружаем обновление в фоне…',
         latestVersion ? { version: latestVersion } : {});
     });
 
@@ -138,7 +140,7 @@ function createUpdaterController(options) {
       downloading = false;
       updateDownloaded = true;
       publish('downloaded',
-        'Обновление ' + (latestVersion || '') + ' загружено и проверено. Нажми «Установить», чтобы перезапустить CodePilot.',
+        'Обновление ' + (latestVersion || '') + ' загружено и проверено. Оно установится автоматически при закрытии CodePilot. Можно перезапустить и обновить сейчас.',
         { version: latestVersion || undefined, percent: 100 });
     });
 
@@ -167,7 +169,7 @@ function createUpdaterController(options) {
     }
     if (!initialized) initialize();
     if (installing) return { ok: false, message: 'Установка обновления уже запускается.' };
-    if (updateDownloaded) return { ok: true, message: 'Обновление уже загружено и готово к установке.' };
+    if (updateDownloaded) return { ok: true, message: 'Обновление уже загружено и установится при закрытии приложения.' };
     if (checking || downloading) return { ok: true, message: 'Проверка или загрузка уже выполняется.' };
 
     checking = true;
@@ -207,8 +209,8 @@ function createUpdaterController(options) {
     if (!isSupported()) return false;
     if (!initialize() || started) return started;
     started = true;
-    const delay = Math.max(1000, Number(startupDelayMs) || 8000);
-    const intervalHours = Math.max(1, Number(checkIntervalHours) || 6);
+    const delay = Math.max(1000, Number(startupDelayMs) || 3000);
+    const intervalHours = Math.max(1, Number(checkIntervalHours) || 1);
     startupTimer = timers.setTimeout(() => { void checkForUpdates(); }, delay);
     intervalTimer = timers.setInterval(() => { void checkForUpdates(); }, intervalHours * 60 * 60 * 1000);
     if (startupTimer && typeof startupTimer.unref === 'function') startupTimer.unref();
