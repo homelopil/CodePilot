@@ -558,8 +558,15 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   await fs.writeFile(scriptPath, script, 'utf8');
   await fs.writeFile(logPath, '[' + new Date().toISOString() + '] Launch requested for CodePilot ' + version + '.\n', { flag: 'a' });
   const commandProcessor = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+  const launcherPath = path.join(tempDir, 'launch-' + safeVersion + '.vbs');
+  const vbsString = value => '"' + String(value).replace(/"/g, '""') + '"';
+  const hiddenCommand = '"' + commandProcessor + '" /d /c "' + scriptPath + '"';
+  await fs.writeFile(launcherPath, [
+    'Set shell = CreateObject("WScript.Shell")',
+    'shell.Run ' + vbsString(hiddenCommand) + ', 0, False',
+  ].join('\\r\\n'), 'utf8');
   await new Promise((resolve, reject) => {
-    const child = spawn(commandProcessor, ['/d', '/c', scriptPath], {
+    const child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe'), [launcherPath], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
