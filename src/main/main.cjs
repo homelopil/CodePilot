@@ -521,7 +521,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
     "  Add-Content -LiteralPath " + quotePowerShell(logPath) + " -Value ('[' + (Get-Date -Format o) + '] LAUNCHER ERROR: ' + $_.Exception.ToString()) -Encoding UTF8",
     "  exit 1",
     "}",
-  ].join('; ');
+  ].join('\n');
   const encodedCommand = Buffer.from(launcherCommand, 'utf16le').toString('base64');
   await new Promise((resolve, reject) => {
     const child = spawn(powershellPath, [
