@@ -161,6 +161,9 @@ function createUpdaterController(options) {
       checking = false;
       downloading = false;
       updateDownloaded = true;
+      // Pass this exact app-process PID to the NSIS update check. The installer waits
+      // for this process to exit instead of enumerating all processes through WMI.
+      process.env.CODEPILOT_UPDATE_PARENT_PID = String(process.pid);
       publish('downloaded',
         'Обновление ' + (latestVersion || '') + ' загружено и проверено. Оно установится автоматически при закрытии CodePilot. Можно перезапустить и обновить сейчас.',
         { version: latestVersion || undefined, percent: 100 });
