@@ -14,8 +14,8 @@ const providerClient = require('./providers/provider-client.cjs');
 // and avoids relying on Node/undici's separate HTTP transport.
 const providerFetch = (...args) => net.fetch(...args);
 
-// GitHub updater: prefer Chromium networking (system proxy support), then fall back
-// to Node's fetch when Chromium cannot establish the connection.
+// GitHub can briefly return 502/503/504 during release/API traffic.
+// Retry transient failures with backoff in both network stacks before reporting an error.
 async function fetchUpdateResource(url, options = {}) {
   const headers = {
     ...(options.headers || {}),
@@ -23,25 +23,34 @@ async function fetchUpdateResource(url, options = {}) {
     Pragma: 'no-cache',
   };
   const requestOptions = { ...options, headers, cache: 'no-store' };
-  let chromiumError = null;
-  try {
-    const response = await net.fetch(url, requestOptions);
-    if (response.status < 500) return response;
-    chromiumError = new Error('Chromium HTTP ' + response.status);
-  } catch (error) {
-    chromiumError = error;
+  const failures = [];
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await net.fetch(url, requestOptions);
+      if (response.status < 500) return response;
+      const body = await response.clone().text().catch(() => '');
+      failures.push('Electron HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
+    } catch (error) {
+      failures.push('Electron: ' + (error?.message || String(error)));
+    }
+    if (attempt < 2) await pause(1200 * (attempt + 1));
   }
 
-  try {
-    const response = await globalThis.fetch(url, requestOptions);
-    if (response.status < 500) return response;
-    const body = await response.clone().text().catch(() => '');
-    throw new Error('Node HTTP ' + response.status + (body ? ': ' + body.slice(0, 500) : ''));
-  } catch (nodeError) {
-    const chromiumMessage = chromiumError?.message || String(chromiumError || 'unknown');
-    const nodeMessage = nodeError?.message || String(nodeError);
-    throw new Error('Не удалось связаться с GitHub. Electron: ' + chromiumMessage + '. Резервный запрос: ' + nodeMessage);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await globalThis.fetch(url, requestOptions);
+      if (response.status < 500) return response;
+      const body = await response.clone().text().catch(() => '');
+      failures.push('Node HTTP ' + response.status + (body ? ': ' + body.slice(0, 250) : ''));
+    } catch (error) {
+      failures.push('Node: ' + (error?.message || String(error)));
+    }
+    if (attempt < 2) await pause(1200 * (attempt + 1));
   }
+
+  throw new Error('Не удалось связаться с GitHub после повторных попыток. ' + failures.slice(-2).join('. '));
 }
 
 let mainWindow;
