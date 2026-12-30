@@ -559,7 +559,7 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
   await fs.writeFile(logPath, '[' + new Date().toISOString() + '] Launch requested for CodePilot ' + version + '.\n', { flag: 'a' });
   const commandProcessor = process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
   await new Promise((resolve, reject) => {
-    const child = spawn(commandProcessor, ['/d', '/s', '/c', '"' + scriptPath + '"'], {
+    const child = spawn(commandProcessor, ['/d', '/c', scriptPath], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
