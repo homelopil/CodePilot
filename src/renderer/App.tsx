@@ -200,10 +200,14 @@ export default function App() {
   }, [project]);
 
   useEffect(() => {
-    window.codepilot.getAppVersion().then(setAppVersion).catch(() => setAppVersion('неизвестно'));
-    window.codepilot.getProject().then(setProject);
-    window.codepilot.getSettings().then(setSettings).catch(() => undefined);
-    window.codepilot.getAgentSettings().then(value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }).catch(() => undefined);
+    window.codepilot.startupMark('react-mounted');
+    const initialData = Promise.allSettled([
+      window.codepilot.getAppVersion().then(setAppVersion),
+      window.codepilot.getProject().then(setProject),
+      window.codepilot.getSettings().then(setSettings),
+      window.codepilot.getAgentSettings().then(value => { setAgentSettings(value); setAutonomous(value.autonomousByDefault); }),
+    ]);
+    initialData.then(() => window.codepilot.startupMark('initial-data-ready'));
   }, []);
   useEffect(() => { refreshTree(); }, [refreshTree]);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, activities]);
