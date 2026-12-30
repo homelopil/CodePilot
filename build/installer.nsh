@@ -3,6 +3,7 @@
 ; through PowerShell/WMI. Manual installs and uninstalls keep the default check.
 
 !include "LogicLib.nsh"
+!include "getProcessInfo.nsh"
 
 !macro customCheckAppRunning
   ${If} ${isUpdated}
