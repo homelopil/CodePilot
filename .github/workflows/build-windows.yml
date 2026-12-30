@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: codepilot-windows-${{ github.ref }}
+  group: codepilot-windows-\${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -51,30 +51,96 @@ jobs:
       - name: Ensure release tag exists for this commit
         uses: actions/github-script@v7
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: \${{ steps.version.outputs.value }}
         with:
           script: |
-            const tag = `v${process.env.VERSION}`;
-            const releaseArgs = { owner: context.repo.owner, repo: context.repo.repo, tag };
-            try {
-              const release = await github.rest.repos.getReleaseByTag(releaseArgs);
-              if (!release.data.draft && !release.data.prerelease) {
-                throw new Error(`Release ${tag} is already published. Bump package.json before publishing another build.`);
-              }
-            } catch (error) {
-              if (error.status !== 404) throw error;
-            }
-            const ref = `tags/${tag}`;
+            const tag = \`v\${process.env.VERSION}\`;
+            const ref = \`tags/\${tag}\`;
             let existingTag = null;
             try {
-              existingTag = await github.rest.git.getRef({ owner: context.repo.owner, repo: context.repo.repo, ref });
+              existingTag = await github.rest.git.getRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref
+              });
             } catch (error) {
               if (error.status !== 404) throw error;
             }
             if (!existingTag) {
-              await github.rest.git.createRef({ owner: context.repo.owner, repo: context.repo.repo, ref: `refs/${ref}`, sha: context.sha });
+              await github.rest.git.createRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: \`refs/\${ref}\`,
+                sha: context.sha
+              });
             } else if (existingTag.data.object.sha !== context.sha || existingTag.data.object.type !== 'commit') {
-              await github.rest.git.updateRef({ owner: context.repo.owner, repo: context.repo.repo, ref, sha: context.sha, force: true });
+              await github.rest.git.updateRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref,
+                sha: context.sha,
+                force: true
+              });
+            }
+
+      - name: Prepare a clean draft release for uploads
+        uses: actions/github-script@v7
+        env:
+          VERSION: \${{ steps.version.outputs.value }}
+        with:
+          script: |
+            const version = process.env.VERSION;
+            const tag = \`v\${version}\`;
+            const required = [
+              \`CodePilot-Setup-\${version}.exe\`,
+              \`CodePilot-Setup-\${version}.exe.blockmap\`,
+              'latest.yml'
+            ];
+            let release;
+            try {
+              const response = await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag
+              });
+              release = response.data;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              const created = await github.rest.repos.createRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag_name: tag,
+                name: version,
+                draft: true,
+                prerelease: false
+              });
+              release = created.data;
+            }
+
+            const existingNames = new Set(release.assets.map(asset => asset.name));
+            const missing = required.filter(name => !existingNames.has(name));
+            if (!release.draft && missing.length === 0) {
+              throw new Error(\`Release \${tag} is already complete and published. Bump package.json before publishing another build.\`);
+            }
+
+            if (!release.draft) {
+              const reverted = await github.rest.repos.updateRelease({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                release_id: release.id,
+                draft: true,
+                prerelease: false
+              });
+              release = reverted.data;
+            }
+
+            // Remove stale partial assets before uploading the complete build.
+            for (const asset of release.assets) {
+              await github.rest.repos.deleteReleaseAsset({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                asset_id: asset.id
+              });
             }
 
       - name: Setup Node.js
@@ -91,33 +157,70 @@ jobs:
       - name: Build and publish NSIS installer and updater metadata
         run: npm run release:win
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify published release assets
+      - name: Verify local updater outputs
+        shell: pwsh
+        env:
+          VERSION: \${{ steps.version.outputs.value }}
+        run: |
+          $version = $env:VERSION
+          $required = @(
+            "release/CodePilot-Setup-$version.exe",
+            "release/CodePilot-Setup-$version.exe.blockmap",
+            "release/latest.yml"
+          )
+          $missing = @($required | Where-Object { -not (Test-Path -LiteralPath $_) })
+          if ($missing.Count -gt 0) {
+            throw "Build did not create required updater files: $($missing -join ', ')"
+          }
+          $metadata = Get-Content -LiteralPath "release/latest.yml" -Raw
+          if ($metadata -notmatch [regex]::Escape("CodePilot-Setup-$version.exe")) {
+            throw "latest.yml does not point to the versioned NSIS installer."
+          }
+
+      - name: Verify assets and publish stable release
         uses: actions/github-script@v7
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: \${{ steps.version.outputs.value }}
         with:
           script: |
             const version = process.env.VERSION;
-            const tag = `v${version}`;
-            const release = await github.rest.repos.getReleaseByTag({
+            const tag = \`v\${version}\`;
+            const required = [
+              \`CodePilot-Setup-\${version}.exe\`,
+              \`CodePilot-Setup-\${version}.exe.blockmap\`,
+              'latest.yml'
+            ];
+            const response = await github.rest.repos.getReleaseByTag({
               owner: context.repo.owner,
               repo: context.repo.repo,
               tag
             });
-            const names = new Set(release.data.assets.map(asset => asset.name));
-            const required = [
-              `CodePilot-Setup-${version}.exe`,
-              `CodePilot-Setup-${version}.exe.blockmap`,
-              'latest.yml'
-            ];
+            let release = response.data;
+            const names = new Set(release.assets.map(asset => asset.name));
             const missing = required.filter(name => !names.has(name));
-            if (release.data.draft || release.data.prerelease) {
-              throw new Error(`Auto-update release ${tag} must be published and stable.`);
-            }
             if (missing.length) {
-              throw new Error(`Release ${tag} is missing updater assets: ${missing.join(', ')}`);
+              throw new Error(\`Draft release \${tag} is missing updater assets: \${missing.join(', ')}\`);
+            }
+            if (!release.draft || release.prerelease) {
+              throw new Error(\`Release \${tag} must remain a stable draft until all assets are verified.\`);
+            }
+
+            const published = await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: release.id,
+              draft: false,
+              prerelease: false
+            });
+            if (published.data.draft || published.data.prerelease) {
+              throw new Error(\`GitHub did not publish release \${tag} as a stable release.\`);
+            }
+            const finalNames = new Set(published.data.assets.map(asset => asset.name));
+            const finalMissing = required.filter(name => !finalNames.has(name));
+            if (finalMissing.length) {
+              throw new Error(\`Published release \${tag} is missing updater assets: \${finalMissing.join(', ')}\`);
             }
 
       - name: Upload installer and updater metadata artifact
