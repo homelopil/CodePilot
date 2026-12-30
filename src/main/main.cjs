@@ -518,34 +518,22 @@ async function prepareAndLaunchInstaller(installerPath, installDirectory, versio
     const timeout = setTimeout(() => {
       if (settled) return;
       settled = true;
-      reject(new Error('Обновлятор не подтвердил запуск за 10 секунд. Лог: ' + logPath));
-    }, 10000);
+      reject(new Error('Windows не подтвердил запуск PowerShell за 20 секунд. Лог: ' + logPath));
+    }, 20000);
     child.once('error', error => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      fs.appendFile(logPath, '[CodePilot] PowerShell spawn error: ' + (error.stack || error.message || String(error)) + '\\n').catch(() => undefined);
       reject(error);
     });
     child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      fs.appendFile(logPath, '[CodePilot] PowerShell process created. PID=' + child.pid + '\\n').catch(() => undefined);
       child.unref();
-      const startedAt = Date.now();
-      const poll = setInterval(async () => {
-        if (settled) { clearInterval(poll); return; }
-        try {
-          await fs.access(readyPath);
-          settled = true;
-          clearTimeout(timeout);
-          clearInterval(poll);
-          resolve();
-        } catch {
-          if (Date.now() - startedAt > 10000) {
-            settled = true;
-            clearTimeout(timeout);
-            clearInterval(poll);
-            reject(new Error('PowerShell не создал маркер запуска. Лог: ' + logPath));
-          }
-        }
-      }, 200);
+      resolve();
     });
   });
 }
