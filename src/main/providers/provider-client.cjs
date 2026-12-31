@@ -89,7 +89,7 @@ async function requestJson({ fetchImpl = globalThis.fetch, endpoint, operation, 
   }
 
   const raw = await response.text();
-  let data = null;
+  let data;
   try { data = raw ? JSON.parse(raw) : null; } catch { /* retain provider raw response */ }
   if (!response.ok) {
     const details = extractErrorDetails(data, raw);
@@ -101,11 +101,13 @@ async function requestJson({ fetchImpl = globalThis.fetch, endpoint, operation, 
     ];
     if (requestId) lines.push((requestId.toLowerCase().startsWith('cf-ray:') ? 'Cloudflare Ray ID: ' : 'ID запроса: ') + requestId.replace(/^cf-ray:\s*/i, ''));
     if (response.status === 403) lines.push('Диагностика: ' + explainForbidden(details.code, details.message, endpoint, requestId));
-    const error = new Error(lines.join('\n'));
-    error.status = response.status;
-    error.code = details.code;
-    error.type = details.type;
-    error.requestId = requestId;
+    /** @type {Error & { status: number; code?: string; type?: string; requestId?: string }} */
+    const error = Object.assign(new Error(lines.join('\n')), {
+      status: response.status,
+      code: details.code,
+      type: details.type,
+      requestId,
+    });
     throw error;
   }
   if (!data || typeof data !== 'object') {
@@ -114,9 +116,9 @@ async function requestJson({ fetchImpl = globalThis.fetch, endpoint, operation, 
   return data;
 }
 
-async function listModels({ baseUrl, apiKey, provider, fetchImpl, timeoutMs }) {
+async function listModels({ baseUrl, apiKey, provider, fetchImpl, timeoutMs = undefined }) {
   const endpoint = buildEndpoint(baseUrl, 'models');
-  const data = await requestJson({ fetchImpl, endpoint, operation: 'Получение списка моделей', apiKey, provider, timeoutMs });
+  const data = await requestJson({ fetchImpl, endpoint, operation: 'Получение списка моделей', apiKey, provider, body: undefined, timeoutMs });
   if (!Array.isArray(data.data)) throw new Error('Список моделей вернулся в неожиданном формате (' + endpoint + '). Ожидался массив data[].');
   return data.data
     .filter(model => model && typeof model.id === 'string' && model.id.trim())
@@ -124,7 +126,7 @@ async function listModels({ baseUrl, apiKey, provider, fetchImpl, timeoutMs }) {
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function createChatCompletion({ baseUrl, apiKey, provider, model, messages, tools, fetchImpl, timeoutMs }) {
+async function createChatCompletion({ baseUrl, apiKey, provider, model, messages, tools, fetchImpl, timeoutMs = undefined }) {
   if (!String(model || '').trim()) throw new Error('Выбери модель в настройках.');
   if (!Array.isArray(messages) || messages.length === 0) throw new Error('Нет сообщений для отправки.');
   const endpoint = buildEndpoint(baseUrl, 'chat/completions');
@@ -146,9 +148,9 @@ async function createChatCompletion({ baseUrl, apiKey, provider, model, messages
 }
 
 
-async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl, timeoutMs }) {
+async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl, timeoutMs = undefined }) {
   if (!String(model || '').trim()) throw new Error('Выбери модель в настройках.');
-  let models = null;
+  let models;
   try {
     models = await listModels({ baseUrl, apiKey, provider, fetchImpl, timeoutMs });
   } catch (error) {
@@ -162,8 +164,9 @@ async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl,
   if (models) {
     const found = models.some(item => item.id === String(model).trim());
     if (!found) {
-      const error = new Error('ЭТАП 1/2 — API доступен, но выбранная модель отсутствует в списке моделей этого ключа. Проверь точный ID модели и проект, к которому привязан ключ. Запрос чата не отправлялся.');
-      error.code = 'MODEL_NOT_AVAILABLE';
+      const error = Object.assign(new Error('ЭТАП 1/2 — API доступен, но выбранная модель отсутствует в списке моделей этого ключа. Проверь точный ID модели и проект, к которому привязан ключ. Запрос чата не отправлялся.'), {
+        code: 'MODEL_NOT_AVAILABLE',
+      });
       throw error;
     }
   }
@@ -172,6 +175,7 @@ async function diagnoseConnection({ baseUrl, apiKey, provider, model, fetchImpl,
     await createChatCompletion({
       baseUrl, apiKey, provider, model,
       messages: [{ role: 'user', content: 'Ответь одним словом: подключение работает.' }],
+      tools: undefined,
       fetchImpl, timeoutMs,
     });
   } catch (error) {

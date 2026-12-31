@@ -62,7 +62,9 @@ function createUpdaterController(options) {
   let updateDownloaded = false;
   let installing = false;
   let latestVersion = '';
+  /** @type {NodeJS.Timeout | null} */
   let startupTimer = null;
+/** @type {NodeJS.Timeout | null} */
   let intervalTimer = null;
   const isSupported = () => Boolean(app.isPackaged && platform === 'win32');
 

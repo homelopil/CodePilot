@@ -11,17 +11,21 @@ const { createUpdaterController, createUpdaterLogger } = require('./updater.cjs'
 
 // Use Chromium's network stack for provider requests: it respects the desktop proxy configuration
 // and avoids relying on Node/undici's separate HTTP transport.
-const providerFetch = (...args) => net.fetch(...args);
+const providerFetch = (input, init) => net.fetch(input, init);
 
 let mainWindow;
+/** @type {string | null} */
 let projectRoot = null;
+/** @type {string | null} */
 let workspaceRoot = null;
 let settings = { provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', encryptedApiKey: '' };
 let agentSettings = { maxSteps: 30, responseStyle: 'balanced', customInstructions: '', autonomousByDefault: false };
 const approvalWaiters = new Map();
 const IGNORED = new Set(['node_modules', '.git', '.next', '.nuxt', 'dist', 'build', 'release', '.venv', 'venv', '__pycache__', '.cache']);
 const MAX_FILE_CHARS = 180000;
+/** @type {any} */
 let updaterController = null;
+/** @type {string | null} */
 let updaterLogPath = null;
 let autonomousRun = false;
 
@@ -334,6 +338,7 @@ async function runAgent(userMessages, options = {}, attachments = []) {
   if (selectedAttachments.length) {
     const lastUserIndex = preparedMessages.map(item => item.role).lastIndexOf('user');
     if (lastUserIndex >= 0) {
+      /** @type {any[]} */
       const parts = [{ type: 'text', text: String(preparedMessages[lastUserIndex].content || '') }];
       for (const attachment of selectedAttachments) {
         if (attachment.kind === 'image' && typeof attachment.dataUrl === 'string' && /^data:image\/(png|jpeg|webp|gif);base64,/i.test(attachment.dataUrl)) {
@@ -345,6 +350,7 @@ async function runAgent(userMessages, options = {}, attachments = []) {
       preparedMessages[lastUserIndex].content = parts;
     }
   }
+  /** @type {{ role: string; content: string; tool_call_id?: string }[]} */
   const conversation = [system, ...preparedMessages];
   emit('status', { status: 'working', message: 'Агент анализирует задачу…' });
   try {
